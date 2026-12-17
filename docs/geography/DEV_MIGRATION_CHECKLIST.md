@@ -41,6 +41,16 @@ Migrations are additive and nothing in existing tables references them. If a ste
 
 Status: tooling implemented and rehearsed on disposable databases; **not executed on development**. The migrations above only create empty tables; the reference data is loaded by its own controlled command, `scripts/load-lgd-reference-dev.js`, which needs a fresh backup, restore evidence, a dedicated loader login, a one-use authorization of at most 24 hours, exact database identity, the approved fingerprint, and a person typing the confirmation. The authorization format, checks, loader login lifecycle, failure recovery, retraction and the exact development procedure are in `LGD_REFERENCE_LOAD_REHEARSAL.md` section 8. Authorization files, credentials, evidence and fingerprints are kept outside Git. Do not run the disposable loader (`load-lgd-reference.js`) against development: it refuses by design.
 
-## Migration 0007 (Stage 3b duplicate protection) - prepared, not applied
+## Migration 0007 (Stage 3b duplicate protection) - applied in development
 
-`0007_identity_proposal_guards` adds two partial unique indexes on the generated-proposal keys and a trigger that refuses to accept a `correct_state` decision without market-specific evidence (`FI057`). It is additive and rehearsed on disposable databases only. Development has 7 migrations and does not have it. Applying it needs its own approval, a fresh backup with restore evidence, and the same clone rehearsal as 0005 and 0006; run `db:grant-identity` and `db:verify` afterwards. Nothing depends on it before proposals are submitted.
+`0007_identity_proposal_guards` adds two partial unique indexes on the generated-proposal keys and a trigger that refuses to accept a `correct_state` decision without market-specific evidence (`FI057`). Note: migrations `0000`–`0007` (8 total) and the 4 official LGD reference sets (2,899 unit rows) are applied in the development database (`fasalytics`, port `5433`), with 0 identity decisions, 0 mapping sets, 0 review events and 0 reviewer/approver logins.
+
+## Migration 0008 (two-approver activation separation) - prepared, NOT applied to development
+
+`0008_mapping_set_activation_separation` closes the Stage 3c single-approver mapping-set activation weakness. It adds `activation_requested_by`, `activation_requested_at` and `activation_snapshot_sha256` on `mapping_set`, extends `irev_type_ck` with `mapping_set_activation_requested`, `mapping_set_activation_cancelled` and `mapping_set_activation_rejected`, adds `mapping_set_snapshot_hash(uuid)`, `mapping_set_request_activation(uuid, text)` and `mapping_set_cancel_activation(uuid, text)`, and updates `identity_accept`, `mapping_set_activate`, `mapping_set_deactivate` and `mapping_set_guard()`.
+
+Status: **implemented and verified on disposable PostgreSQL only; NOT applied to development.** Before applying `0008` to development (requires explicit user authorization):
+
+1. Verify `DEV` identity (`fasalytics`, system identifier `7697971194938445858`), take a fresh `pg_dump -Fc` backup with SHA-256 verification, and perform a disposable restore rehearsal.
+2. Run `npm run db:migrate` as the migrator role (expected: 9 total migrations), `npm run db:grant-identity` (expected: reviewer 3 functions, approver 8 functions including `mapping_set_snapshot_hash`, `mapping_set_request_activation`, `mapping_set_cancel_activation`), `npm run db:grant-ingest`, and `npm run db:verify`.
+3. Confirm the 2,698,327 observations, 2,899 LGD rows and `0/0/0` identity table counts remain unchanged.

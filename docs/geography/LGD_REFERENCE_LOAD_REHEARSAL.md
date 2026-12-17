@@ -1,6 +1,6 @@
 # Official LGD reference load: rehearsal report
 
-Milestone 2.4, after the Stage 3a development migration. Status: **rehearsed, and the controlled development loader implemented and rehearsed, on disposable databases only.** The development database was not written to; it was only read (fingerprints, a `pg_dump`).
+Milestone 2.4, Stage 3a reference load documentation. Rehearsed originally on disposable clones prior to development rollout; the controlled load of the 4 official LGD reference sets (2,899 administrative-unit rows) has since been applied in the development database (verified by read-only live audit with 0 decisions, 0 mapping sets and 0 review events).
 
 ## 1. Source files and hashes
 

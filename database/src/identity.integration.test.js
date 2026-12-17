@@ -121,6 +121,7 @@ describeIntegration(
         revC: REVIEWER,
         approver1: APPROVER,
         approver2: APPROVER,
+        approver3: APPROVER,
         both: [REVIEWER, APPROVER],
         nobody: null,
       });
@@ -846,10 +847,10 @@ describeIntegration(
           await one.query('BEGIN');
           await two.query('BEGIN');
           await one.query(accept(a));
-          const second = two.query(accept(b)); // waits for the first transaction's index entry
+          const secondFail = fails(two.query(accept(b))); // waits for the first transaction's index entry
           await new Promise((resolve) => setTimeout(resolve, 300));
           await one.query('COMMIT');
-          expect((await fails(second)).code).toBe('23505');
+          expect((await secondFail).code).toBe('23505');
         } finally {
           await one.query('ROLLBACK').catch(() => undefined);
           await two.query('ROLLBACK').catch(() => undefined);
@@ -939,14 +940,14 @@ describeIntegration(
         ).toBe('FI031'); // other label
       });
 
-      it('decisions are accepted only into a draft set; activation is reversible and only one set is active', async () => {
-        const setA = await newSet();
-        const setB = await newSet();
+      it('decisions are accepted only into a draft set; activation requires a pending request and independent approver, and is reversible', async () => {
+        const setA = await newSet('approver1');
+        const setB = await newSet('approver1');
         const a = await propose('revA');
         const b = await propose('revA');
         for (const id of [a, b]) await review('revB', id);
-        await call(pools['approver1'], 'identity_accept', { decision_id: a, mapping_set_id: setA });
-        await call(pools['approver1'], 'identity_accept', { decision_id: b, mapping_set_id: setB });
+        await call(pools['approver2'], 'identity_accept', { decision_id: a, mapping_set_id: setA });
+        await call(pools['approver2'], 'identity_accept', { decision_id: b, mapping_set_id: setB });
         const inEffect = async () =>
           (
             await rows(
@@ -957,7 +958,16 @@ describeIntegration(
           ).map((r) => r.id);
 
         expect(await inEffect()).toEqual([]);
-        await call(pools['approver1'], 'mapping_set_activate', { mapping_set_id: setA });
+        expect(
+          (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setA })))
+            .code,
+        ).toBe('FI064');
+        const hashA = await call(pools['approver1'], 'mapping_set_request_activation', {
+          mapping_set_id: setA,
+          note: 'request activation of setA',
+        });
+        expect(hashA).toMatch(/^[0-9a-f]{64}$/);
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setA });
         expect(await inEffect()).toEqual([a]);
         expect(
           (
@@ -970,15 +980,27 @@ describeIntegration(
           ).code,
         ).toBe('FI052'); // active, not draft
         expect(
-          (await fails(call(pools['approver1'], 'mapping_set_activate', { mapping_set_id: setA })))
+          (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setA })))
             .code,
         ).toBe('FI061');
         // activating B replaces A ...
-        await call(pools['approver2'], 'mapping_set_activate', { mapping_set_id: setB });
+        await call(pools['approver1'], 'mapping_set_request_activation', {
+          mapping_set_id: setB,
+          note: 'request activation of setB',
+        });
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setB });
         expect(await inEffect()).toEqual([b]);
         expect((await setStatus(setA)).status).toBe('inactive');
-        // ... and the rollback is activating A again; nothing about the decisions changed
-        await call(pools['approver1'], 'mapping_set_activate', { mapping_set_id: setA });
+        // ... and the rollback requires a fresh request and independent approver; nothing about the decisions changed
+        expect(
+          (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setA })))
+            .code,
+        ).toBe('FI064');
+        await call(pools['approver2'], 'mapping_set_request_activation', {
+          mapping_set_id: setA,
+          note: 'request rollback to setA',
+        });
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setA });
         expect(await inEffect()).toEqual([a]);
         expect(await setStatus(setA)).toMatchObject({ status: 'active', activation_count: 2 });
         await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: setA });
@@ -1007,6 +1029,7 @@ describeIntegration(
         expect(events.map((e) => e.event_type)).toEqual(
           expect.arrayContaining([
             'mapping_set_created',
+            'mapping_set_activation_requested',
             'mapping_set_activated',
             'mapping_set_deactivated',
           ]),
@@ -1014,11 +1037,32 @@ describeIntegration(
       });
 
       it('concurrent activations never leave two active sets', async () => {
-        const sets = [await newSet(), await newSet(), await newSet()];
+        const sets = [
+          await newSet('approver1'),
+          await newSet('approver1'),
+          await newSet('approver1'),
+        ];
+        const decs = [await propose('revA'), await propose('revA'), await propose('revA')];
+        for (const id of decs) await review('revB', id);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: decs[0],
+          mapping_set_id: sets[0],
+        });
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: decs[1],
+          mapping_set_id: sets[1],
+        });
+        await call(pools['approver1'], 'identity_accept', {
+          decision_id: decs[2],
+          mapping_set_id: sets[2],
+        });
+        for (const s of sets) {
+          await call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: s });
+        }
         const results = await Promise.allSettled([
-          call(pools['approver1'], 'mapping_set_activate', { mapping_set_id: sets[0] }),
-          call(pools['approver2'], 'mapping_set_activate', { mapping_set_id: sets[1] }),
-          call(pools['approver1'], 'mapping_set_activate', { mapping_set_id: sets[2] }),
+          call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: sets[0] }),
+          call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: sets[1] }),
+          call(pools['approver2'], 'mapping_set_activate', { mapping_set_id: sets[2] }),
         ]);
         expect(
           results.every((r) => r.status === 'fulfilled'),
@@ -1029,6 +1073,374 @@ describeIntegration(
           `SELECT count(*)::int AS n FROM mapping_set WHERE status = 'active'`,
         );
         expect(active[0].n).toBe(1);
+      });
+    });
+
+    describe('migration 0008: two-approver activation separation and snapshot integrity', () => {
+      it('refuses activation requests on empty sets via function and owner SQL (FI069)', async () => {
+        const emptySet = await newSet('approver1');
+        expect(
+          (
+            await fails(
+              call(pools['approver1'], 'mapping_set_request_activation', {
+                mapping_set_id: emptySet,
+              }),
+            )
+          ).code,
+        ).toBe('FI069');
+        expect(
+          (
+            await fails(
+              owner.query(
+                `UPDATE mapping_set
+                   SET activation_requested_by = current_user,
+                       activation_requested_at = now(),
+                       activation_snapshot_sha256 = repeat('0', 64)
+                 WHERE id = $1`,
+                [emptySet],
+              ),
+            )
+          ).code,
+        ).toBe('FI069');
+      });
+
+      it('prevents creator, requester, acceptor, proposer and reviewer from activating the set (FI065/FI066/FI067)', async () => {
+        // Case 1: creator = approver1, acceptor = approver2, requester = approver2 -> creator FI065, requester FI066
+        const set1 = await newSet('approver1');
+        const d1 = await propose('revA');
+        await review('revB', d1);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: d1,
+          mapping_set_id: set1,
+        });
+        await call(pools['approver2'], 'mapping_set_request_activation', { mapping_set_id: set1 });
+        expect(
+          (await fails(call(pools['approver1'], 'mapping_set_activate', { mapping_set_id: set1 })))
+            .code,
+        ).toBe('FI065');
+        expect(
+          (await fails(call(pools['approver2'], 'mapping_set_activate', { mapping_set_id: set1 })))
+            .code,
+        ).toBe('FI066');
+
+        // Case 2: creator = approver1, acceptor = approver2, requester = approver3 -> acceptor blocked by FI067
+        await call(pools['approver2'], 'mapping_set_cancel_activation', {
+          mapping_set_id: set1,
+          reason: 're-request as approver3',
+        });
+        await call(pools['approver3'], 'mapping_set_request_activation', { mapping_set_id: set1 });
+        expect(
+          (await fails(call(pools['approver2'], 'mapping_set_activate', { mapping_set_id: set1 })))
+            .code,
+        ).toBe('FI067');
+        expect(
+          (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: set1 })))
+            .code,
+        ).toBe('FI066');
+
+        // Case 3: proposer (even on a superseded decision) and reviewer moved from reviewer -> approver are blocked by FI067
+        const set2 = await newSet('approver1');
+        const key = unique('sep-sup');
+        const oldDec = await propose('revA', { sourceKey: key });
+        await review('revB', oldDec);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: oldDec,
+          mapping_set_id: set2,
+        });
+        const newDec = await propose('revC', { sourceKey: key, supersedesId: oldDec });
+        await review('revB', newDec);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: newDec,
+          mapping_set_id: set2,
+        });
+        await call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: set2 });
+        // Switch revA (proposer of superseded oldDec) and revB (reviewer of newDec) from reviewer to approver
+        for (const who of ['revA', 'revB']) {
+          await admin.query(
+            `REVOKE fasalytics_reviewer FROM ${logins.logins[who].name}; GRANT fasalytics_approver TO ${logins.logins[who].name} WITH INHERIT TRUE, SET FALSE`,
+          );
+        }
+        try {
+          expect(
+            (await fails(call(pools['revA'], 'mapping_set_activate', { mapping_set_id: set2 })))
+              .code,
+          ).toBe('FI067');
+          expect(
+            (await fails(call(pools['revB'], 'mapping_set_activate', { mapping_set_id: set2 })))
+              .code,
+          ).toBe('FI067');
+        } finally {
+          for (const who of ['revA', 'revB']) {
+            await admin.query(
+              `REVOKE fasalytics_approver FROM ${logins.logins[who].name}; GRANT fasalytics_reviewer TO ${logins.logins[who].name} WITH INHERIT TRUE, SET FALSE`,
+            );
+          }
+        }
+        // Independent approver3 succeeds cleanly
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: set2 });
+        await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: set2 });
+      });
+
+      it('locks draft acceptance during pending request, distinguishes cancel vs reject audit events, and enforces reason (FI043/FI063/FI064)', async () => {
+        const s = await newSet('approver1');
+        const d1 = await propose('revA');
+        const d2 = await propose('revA');
+        await review('revB', d1);
+        await review('revB', d2);
+        await call(pools['approver2'], 'identity_accept', { decision_id: d1, mapping_set_id: s });
+
+        await call(pools['approver1'], 'mapping_set_request_activation', {
+          mapping_set_id: s,
+          note: 'initial lock',
+        });
+        // Duplicate request blocked
+        expect(
+          (
+            await fails(
+              call(pools['approver2'], 'mapping_set_request_activation', { mapping_set_id: s }),
+            )
+          ).code,
+        ).toBe('FI063');
+        // Acceptance into locked draft blocked
+        expect(
+          (
+            await fails(
+              call(pools['approver2'], 'identity_accept', { decision_id: d2, mapping_set_id: s }),
+            )
+          ).code,
+        ).toBe('FI063');
+        // Empty reason blocked
+        expect(
+          (
+            await fails(
+              call(pools['approver1'], 'mapping_set_cancel_activation', {
+                mapping_set_id: s,
+                reason: '   ',
+              }),
+            )
+          ).code,
+        ).toBe('FI043');
+
+        // Same requester cancels -> mapping_set_activation_cancelled
+        await call(pools['approver1'], 'mapping_set_cancel_activation', {
+          mapping_set_id: s,
+          reason: 'adding d2 before activating',
+        });
+        // Now no pending request
+        expect(
+          (
+            await fails(
+              call(pools['approver1'], 'mapping_set_cancel_activation', {
+                mapping_set_id: s,
+                reason: 'none left',
+              }),
+            )
+          ).code,
+        ).toBe('FI064');
+        // Acceptance unlocked again
+        await call(pools['approver2'], 'identity_accept', { decision_id: d2, mapping_set_id: s });
+
+        // Re-request as approver1, reject as independent approver3 -> mapping_set_activation_rejected
+        await call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: s });
+        await call(pools['approver3'], 'mapping_set_cancel_activation', {
+          mapping_set_id: s,
+          reason: 'needs external verification',
+        });
+        const ev = await rows(
+          owner,
+          `SELECT event_type, actor FROM identity_review_event WHERE mapping_set_id = $1 ORDER BY id`,
+          [s],
+        );
+        expect(ev.map((r) => r.event_type)).toEqual([
+          'mapping_set_created',
+          'accepted',
+          'mapping_set_activation_requested',
+          'mapping_set_activation_cancelled',
+          'accepted',
+          'mapping_set_activation_requested',
+          'mapping_set_activation_rejected',
+        ]);
+      });
+
+      it('snapshot hash distinguishes NULL vs empty string and detects underlying decision or LGD reference tampering (FI068)', async () => {
+        const keyA = unique('snap-null');
+        const keyB = unique('snap-empty');
+        const setNull = await newSet('approver1');
+        const setEmpty = await newSet('approver1');
+        const dNull = await propose('revA', { sourceKey: keyA, source_context: null });
+        const dEmpty = await propose('revA', { sourceKey: keyB, source_context: '' });
+        await review('revB', dNull);
+        await review('revB', dEmpty);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: dNull,
+          mapping_set_id: setNull,
+        });
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: dEmpty,
+          mapping_set_id: setEmpty,
+        });
+        const hNull1 = await call(pools['approver1'], 'mapping_set_snapshot_hash', {
+          mapping_set_id: setNull,
+        });
+        const hNull2 = await call(pools['approver1'], 'mapping_set_snapshot_hash', {
+          mapping_set_id: setNull,
+        });
+        const hEmpty = await call(pools['approver1'], 'mapping_set_snapshot_hash', {
+          mapping_set_id: setEmpty,
+        });
+        expect(hNull1).toBe(hNull2);
+        expect(hNull1).toMatch(/^[0-9a-f]{64}$/);
+        expect(hNull1).not.toBe(hEmpty);
+
+        // Request activation on setNull, then simulate owner/trigger-bypassed mutation to LGD unit content_sha256 -> FI068!
+        await call(pools['approver1'], 'mapping_set_request_activation', {
+          mapping_set_id: setNull,
+        });
+        const origSha = (
+          await rows(owner, 'SELECT content_sha256 FROM admin_unit_version WHERE id = $1', [
+            fx.districtUnit,
+          ])
+        )[0].content_sha256;
+        const c = await owner.connect();
+        try {
+          await c.query('ALTER TABLE admin_unit_version DISABLE TRIGGER USER');
+          await c.query(`UPDATE admin_unit_version SET content_sha256 = $1 WHERE id = $2`, [
+            createHash('sha256').update(`tampered-${tag}`).digest('hex'),
+            fx.districtUnit,
+          ]);
+          expect(
+            (
+              await fails(
+                call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setNull }),
+              )
+            ).code,
+          ).toBe('FI068');
+        } finally {
+          await c
+            .query(`UPDATE admin_unit_version SET content_sha256 = $1 WHERE id = $2`, [
+              origSha,
+              fx.districtUnit,
+            ])
+            .catch(() => undefined);
+          await c
+            .query('ALTER TABLE admin_unit_version ENABLE TRIGGER USER')
+            .catch(() => undefined);
+          c.release();
+        }
+        // Restoring the exact LGD fingerprint matches the stored request hash and succeeds
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setNull });
+        await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: setNull });
+      });
+
+      it('trigger mapping_set_guard blocks direct owner SQL bypass attempts and respects least privilege on 0008 functions', async () => {
+        const s = await newSet('approver1');
+        const d = await propose('revA');
+        await review('revB', d);
+        await call(pools['approver2'], 'identity_accept', { decision_id: d, mapping_set_id: s });
+
+        // 42501 for PUBLIC/app/reviewer on new 0008 functions
+        for (const sql of [
+          `SELECT public.mapping_set_snapshot_hash('${s}')`,
+          `SELECT public.mapping_set_request_activation('${s}', NULL)`,
+          `SELECT public.mapping_set_cancel_activation('${s}', 'nope')`,
+        ]) {
+          expect((await fails(app.query(sql))).code).toBe('42501');
+          expect((await fails(pools['revA'].query(sql))).code).toBe('42501');
+        }
+
+        // Direct owner UPDATE without request -> FI064
+        expect(
+          (
+            await fails(
+              owner.query(
+                `UPDATE mapping_set SET status = 'active', activated_by = 'someone', activated_at = now(), activation_count = 1 WHERE id = $1`,
+                [s],
+              ),
+            )
+          ).code,
+        ).toBe('FI064');
+        // Direct owner UPDATE failing to clear request -> FI070
+        await call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: s });
+        expect(
+          (
+            await fails(
+              owner.query(
+                `UPDATE mapping_set SET status = 'active', activated_by = current_user, activated_at = now(), activation_count = 1 WHERE id = $1`,
+                [s],
+              ),
+            )
+          ).code,
+        ).toBe('FI070');
+        // Direct owner UPDATE with bad snapshot hash on request -> FI068
+        const s2 = await newSet('approver1');
+        const d2 = await propose('revA');
+        await review('revB', d2);
+        await call(pools['approver2'], 'identity_accept', { decision_id: d2, mapping_set_id: s2 });
+        expect(
+          (
+            await fails(
+              owner.query(
+                `UPDATE mapping_set
+                   SET activation_requested_by = current_user,
+                       activation_requested_at = now(),
+                       activation_snapshot_sha256 = repeat('f', 64)
+                 WHERE id = $1`,
+                [s2],
+              ),
+            )
+          ).code,
+        ).toBe('FI068');
+      });
+
+      it('concurrent accept vs request_activation and cancel vs activate serialize cleanly without stale hashes or deadlocks', async () => {
+        // 1. Concurrent accept vs request_activation
+        const sRace1 = await newSet('approver1');
+        const dInit = await propose('revA');
+        const dExtra = await propose('revA');
+        await review('revB', dInit);
+        await review('revB', dExtra);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: dInit,
+          mapping_set_id: sRace1,
+        });
+        const reqVsAcc = await Promise.allSettled([
+          call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: sRace1 }),
+          call(pools['approver2'], 'identity_accept', {
+            decision_id: dExtra,
+            mapping_set_id: sRace1,
+          }),
+        ]);
+        expect(reqVsAcc[0].status).toBe('fulfilled');
+        if (reqVsAcc[1].status === 'rejected') {
+          expect(reqVsAcc[1].reason.code).toBe('FI063');
+        }
+        // Whatever order serialized, stored hash MUST equal current live snapshot_hash
+        const stored1 = (
+          await rows(
+            owner,
+            `SELECT activation_snapshot_sha256, public.mapping_set_snapshot_hash(id) AS live_hash FROM mapping_set WHERE id = $1`,
+            [sRace1],
+          )
+        )[0];
+        expect(stored1.activation_snapshot_sha256).toBe(stored1.live_hash);
+
+        // 2. Concurrent cancel vs activate: exactly one succeeds
+        const race2 = await Promise.allSettled([
+          call(pools['approver1'], 'mapping_set_cancel_activation', {
+            mapping_set_id: sRace1,
+            reason: 'concurrent cancel',
+          }),
+          call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: sRace1 }),
+        ]);
+        expect(race2.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        const lost2 = /** @type {PromiseRejectedResult} */ (
+          race2.find((r) => r.status === 'rejected')
+        );
+        expect(['FI061', 'FI064']).toContain(lost2.reason.code);
+        const finalState = await setStatus(sRace1);
+        if (finalState.status === 'active') {
+          await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: sRace1 });
+        }
       });
     });
 

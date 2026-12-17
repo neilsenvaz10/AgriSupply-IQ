@@ -178,7 +178,7 @@ Historical data was not touched; the summary now prints both totals so the two n
 
 Concurrency: the unique index serialises identical inserts. A second concurrent identical `identity_propose` waits for the first transaction and then fails with `23505` on the constraint (the first wins; the loser leaves no row). Submitters use `submitWithRetry`: `23505` on either index is reported as `duplicate_open` / `duplicate_evidence` (not an error), `40001`, `40P01` and `55P03` are retried with exponential backoff (three attempts), a workflow rule (`FIxxx`) is never retried. Tested with three simultaneous reviewers submitting the same proposal: exactly one row, two duplicates reported; repeating a whole batch changes nothing.
 
-Rollout: 0007 is **not applied to development**. It is additive (two indexes, one trigger), safe on the empty identity tables, idempotent under the migration runner, and needs the same backup, rehearsal on a disposable clone and approval as 0005 and 0006 before it is applied. Until then the planner is the only protection in development; no proposal has been submitted there.
+Rollout: `0007` (along with `0005` and `0006`) has since been applied to the development database (`8` applied migrations total, `4` LGD reference sets, `2,899` unit rows, `0` submitted proposals/decisions). It is additive (two indexes, one trigger) and verified by read-only live audit.
 
 ## 15. Updated results (development, read-only, hardened code)
 
