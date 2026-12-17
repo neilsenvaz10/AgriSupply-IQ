@@ -333,6 +333,50 @@ export async function runRehearsal({ owner, pools, reader, names, proposals, tag
   await pools.app1.query('SELECT public.mapping_set_deactivate($1)', [winnerSet]);
   check('final deactivation clears every decision out of effect', (await inEffect()).length === 0);
 
+  // ---- final audit attribution after activation, deactivation and reactivation
+  const finalEvents = await rows(
+    'SELECT id, event_type, mapping_set_id, actor, actor_role FROM identity_review_event ORDER BY id',
+  );
+  check(
+    'every audit event including activation and deactivation names one of the synthetic logins',
+    finalEvents.every((e) => known.has(e.actor)),
+  );
+  check(
+    'every post-activation event actor acted only in their own role',
+    finalEvents.every(
+      (e) =>
+        (e.actor_role === 'reviewer') === [names.revA, names.revB, names.revC].includes(e.actor),
+    ),
+  );
+  const winnerSetEvents = finalEvents.filter((e) => e.mapping_set_id === winnerSet);
+  check(
+    'post-activation audit trail attributes request, independent activation and deactivation to the acting approvers',
+    winnerSetEvents.some(
+      (e) =>
+        e.event_type === 'mapping_set_activation_requested' &&
+        e.actor === names.app1 &&
+        e.actor_role === 'approver',
+    ) &&
+      winnerSetEvents.some(
+        (e) =>
+          e.event_type === 'mapping_set_activation_requested' &&
+          e.actor === names.app2 &&
+          e.actor_role === 'approver',
+      ) &&
+      winnerSetEvents.filter(
+        (e) =>
+          e.event_type === 'mapping_set_activated' &&
+          e.actor === names.app3 &&
+          e.actor_role === 'approver',
+      ).length === 2 &&
+      winnerSetEvents.filter(
+        (e) =>
+          e.event_type === 'mapping_set_deactivated' &&
+          e.actor === names.app1 &&
+          e.actor_role === 'approver',
+      ).length === 2,
+  );
+
   // ---- acceptance rewrote nothing
   const after = await fingerprint();
   const changed = fingerprintDifferences(before, after, IDENTITY);
@@ -349,7 +393,7 @@ export async function runRehearsal({ owner, pools, reader, names, proposals, tag
     decisions: await rows(
       'SELECT status, count(*)::int AS n FROM identity_decision GROUP BY 1 ORDER BY 1',
     ),
-    events: events.length,
+    events: finalEvents.length,
     otherTablesChanged: changed,
     observations: Object.fromEntries(
       [

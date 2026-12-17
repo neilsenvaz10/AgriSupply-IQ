@@ -1442,6 +1442,193 @@ describeIntegration(
           await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: sRace1 });
         }
       });
+
+      it('maintains DateStyle invariance and detects geo_reference_set and identity_decision tampering (FI068)', async () => {
+        const s = await newSet('approver1');
+        const d = await propose('revA', {
+          valid_from: '2023-06-06',
+          valid_to: '2025-06-11',
+        });
+        await review('revB', d);
+        await call(pools['approver2'], 'identity_accept', { decision_id: d, mapping_set_id: s });
+
+        // DateStyle invariance: hash stays identical under ISO, SQL DMY and Postgres DMY
+        const hashesByStyle = [];
+        for (const style of ['ISO, MDY', 'SQL, DMY', 'Postgres, DMY']) {
+          const c = await pools['approver1'].connect();
+          try {
+            await c.query('BEGIN READ ONLY');
+            await c.query(`SET LOCAL datestyle = '${style}'`);
+            const r = await c.query('SELECT public.mapping_set_snapshot_hash($1) AS h', [s]);
+            hashesByStyle.push(r.rows[0].h);
+            await c.query('ROLLBACK');
+          } finally {
+            c.release();
+          }
+        }
+        expect(new Set(hashesByStyle).size).toBe(1);
+
+        await call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: s });
+
+        // Tamper geo_reference_set.file_sha256 -> FI068, restore -> tamper code -> FI068
+        const origRef = (
+          await rows(owner, 'SELECT code, file_sha256 FROM geo_reference_set WHERE id = $1', [
+            fx.refSet,
+          ])
+        )[0];
+        const origValidTo = '2025-06-11';
+        const c = await owner.connect();
+        try {
+          await c.query('ALTER TABLE geo_reference_set DISABLE TRIGGER USER');
+          await c.query(`UPDATE geo_reference_set SET file_sha256 = $1 WHERE id = $2`, [
+            createHash('sha256').update(`tamper-ref-${tag}`).digest('hex'),
+            fx.refSet,
+          ]);
+          expect(
+            (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: s })))
+              .code,
+          ).toBe('FI068');
+          await c.query(`UPDATE geo_reference_set SET file_sha256 = $1, code = $2 WHERE id = $3`, [
+            origRef.file_sha256,
+            `tamper-code-${tag}`,
+            fx.refSet,
+          ]);
+          expect(
+            (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: s })))
+              .code,
+          ).toBe('FI068');
+          await c.query(`UPDATE geo_reference_set SET code = $1 WHERE id = $2`, [
+            origRef.code,
+            fx.refSet,
+          ]);
+
+          // Tamper identity_decision field directly (valid_to) -> FI068
+          await c.query('ALTER TABLE identity_decision DISABLE TRIGGER USER');
+          await c.query(`UPDATE identity_decision SET valid_to = DATE '2026-01-01' WHERE id = $1`, [
+            d,
+          ]);
+          expect(
+            (await fails(call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: s })))
+              .code,
+          ).toBe('FI068');
+        } finally {
+          await c
+            .query(`UPDATE geo_reference_set SET code = $1, file_sha256 = $2 WHERE id = $3`, [
+              origRef.code,
+              origRef.file_sha256,
+              fx.refSet,
+            ])
+            .catch(() => undefined);
+          await c
+            .query(`UPDATE identity_decision SET valid_to = $1::date WHERE id = $2`, [
+              origValidTo,
+              d,
+            ])
+            .catch(() => undefined);
+          await c.query('ALTER TABLE geo_reference_set ENABLE TRIGGER USER').catch(() => undefined);
+          await c.query('ALTER TABLE identity_decision ENABLE TRIGGER USER').catch(() => undefined);
+          c.release();
+        }
+
+        // Restored state activates cleanly and attributes actor + snapshot metadata in audit log
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: s });
+        await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: s });
+        const audit = await rows(
+          owner,
+          `SELECT event_type, actor, actor_role, evidence FROM identity_review_event WHERE mapping_set_id = $1 ORDER BY id`,
+          [s],
+        );
+        const reqEv = audit.find((e) => e.event_type === 'mapping_set_activation_requested');
+        const actEv = audit.find((e) => e.event_type === 'mapping_set_activated');
+        const deactEv = audit.find((e) => e.event_type === 'mapping_set_deactivated');
+        expect(reqEv).toMatchObject({
+          actor: logins.logins['approver1'].name,
+          actor_role: 'approver',
+        });
+        expect(reqEv.evidence.activation_snapshot_sha256).toBe(hashesByStyle[0]);
+        expect(actEv).toMatchObject({
+          actor: logins.logins['approver3'].name,
+          actor_role: 'approver',
+        });
+        expect(actEv.evidence.activation_requested_by).toBe(logins.logins['approver1'].name);
+        expect(deactEv).toMatchObject({
+          actor: logins.logins['approver1'].name,
+          actor_role: 'approver',
+        });
+      });
+
+      it('enforces FI022/FI070 on direct >inactive SQL and serializes duplicate request_activation and activate vs deactivate races', async () => {
+        const setA = await newSet('approver1');
+        const setB = await newSet('approver1');
+        const dA = await propose('revA');
+        const dB = await propose('revA');
+        await review('revB', dA);
+        await review('revB', dB);
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: dA,
+          mapping_set_id: setA,
+        });
+        await call(pools['approver2'], 'identity_accept', {
+          decision_id: dB,
+          mapping_set_id: setB,
+        });
+
+        // Concurrent duplicate mapping_set_request_activation on setA: 1 wins, 1 gets FI063
+        const dupReq = await Promise.allSettled([
+          call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: setA }),
+          call(pools['approver2'], 'mapping_set_request_activation', { mapping_set_id: setA }),
+        ]);
+        expect(dupReq.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+        const dupLost = /** @type {PromiseRejectedResult} */ (
+          dupReq.find((r) => r.status === 'rejected')
+        );
+        expect(dupLost.reason.code).toBe('FI063');
+
+        // Direct owner SQL >inactive without clearing request (FI070) or with spoofed deactivated_by (FI022)
+        expect(
+          (
+            await fails(
+              owner.query(
+                `UPDATE mapping_set SET status = 'inactive', deactivated_by = current_user, deactivated_at = now() WHERE id = $1`,
+                [setA],
+              ),
+            )
+          ).code,
+        ).toBe('FI070');
+        expect(
+          (
+            await fails(
+              owner.query(
+                `UPDATE mapping_set
+                   SET status = 'inactive',
+                       deactivated_by = 'spoofed_actor',
+                       deactivated_at = now(),
+                       activation_requested_by = NULL,
+                       activation_requested_at = NULL,
+                       activation_snapshot_sha256 = NULL
+                 WHERE id = $1`,
+                [setA],
+              ),
+            )
+          ).code,
+        ).toBe('FI022');
+
+        // Activate setA, request activation on setB, then race activate(setB) vs deactivate(setA)
+        await call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setA });
+        await call(pools['approver1'], 'mapping_set_request_activation', { mapping_set_id: setB });
+        const actVsDeact = await Promise.allSettled([
+          call(pools['approver3'], 'mapping_set_activate', { mapping_set_id: setB }),
+          call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: setA }),
+        ]);
+        expect(actVsDeact[0].status).toBe('fulfilled');
+        if (actVsDeact[1].status === 'rejected') {
+          expect(actVsDeact[1].reason.code).toBe('FI062');
+        }
+        expect((await setStatus(setB)).status).toBe('active');
+        expect((await setStatus(setA)).status).toBe('inactive');
+
+        await call(pools['approver1'], 'mapping_set_deactivate', { mapping_set_id: setB });
+      });
     });
 
     describe('integrity: nothing is applied to the registry', () => {

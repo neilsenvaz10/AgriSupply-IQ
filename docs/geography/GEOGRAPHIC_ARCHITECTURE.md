@@ -68,7 +68,7 @@ Identity: `mset_one_active_uq` (one active set), `idec_one_accepted_label_uq`, o
 
 ## 7. Disposable test results
 
-Verified disposable PostgreSQL 17 containers only (the guard checks every connection string including `DATABASE_ADMIN_URL`). `npm run test:disposable`: 16 files passed, 363 tests passed, 14 skipped, 75/75 `db:verify` checks, fresh upgrade of the Phase 1 baseline through 0006 (7 migrations), migration idempotence, concurrency and rollback tests, read-only app role, real official load/reload/retract. Four views are asserted `security_invoker`. Lint, prettier, `tsc` and `drizzle-kit check` clean.
+Verified on ephemeral disposable PostgreSQL 17 containers only via `npm run test:disposable` (the disposable guard verifies every connection string including `DATABASE_ADMIN_URL` and strips inherited development URLs): fresh Phase 1 baseline (`0000`) upgrade through Migration `0008` (9 migrations total), migration idempotence, `75/75` `db:verify` privilege checks, four views asserted `security_invoker`, full integration/concurrency/adversarial suites, read-only app role, and official reference load/reload/retract tests. Static checks (`eslint`, Prettier, `tsc`, `drizzle-kit check`) clean.
 
 ## 8. Known limitations
 
@@ -77,26 +77,26 @@ Verified disposable PostgreSQL 17 containers only (the guard checks every connec
 - Districts 599, 601, 671: parent state unknown in the downloads.
 - 88 districts' pages were fetched before the fetch log existed (their hashes are in the manifest).
 - Real reviewer/approver logins do not exist yet.
-- The identity workflow is tested with synthetic fixtures; no real decision exists.
+- The identity workflow is tested with synthetic fixtures on disposable PostgreSQL; no real decision exists in development.
 
-## 9. Development migration prerequisites
+## 9. Development migration prerequisites (pending Migration 0008 rollout)
 
-Before 0005/0006 are applied to the development database (not done; needs explicit approval): a verified backup; `database/init` group roles created in the dev cluster (`fasalytics_reviewer`, `fasalytics_approver`) as an administrator; run migrations with the owner role; run `db:grant-identity` and the ingest-privilege script; run `db:verify`; confirm observations and the original 23 tables are byte-identical afterwards.
+Migrations `0005`–`0007` (8 total) and the 4 LGD reference sets (`2,899` rows) are already present in development (`0` decisions, `0` mapping sets, `0` review events). Before applying Migration `0008` to development (not done; requires explicit authorization): take a fresh `pg_dump -Fc` backup with SHA-256 verification and a disposable restore rehearsal; verify database identity; run `db:migrate` (9 total migrations) as the migrator role; run `db:grant-identity`, `db:grant-ingest`, and `db:verify`; confirm the `2,698,327` observations and `2,899` reference rows remain byte-identical afterwards.
 
 ## 10. Rollback
 
-Migrations are additive, so rollback is dropping the five tables, two views, eight functions and helper functions in reverse order (`mapping_set` family first), then removing the journal rows for 0005/0006. Because nothing in existing tables references them, this cannot affect observations. A mistaken reference load is removed with `retractReferenceSet`, not by hand.
+Migrations are additive and nothing in the observation or registry tables references them. Rollback never involves manually deleting rows from `drizzle.__drizzle_migrations`; recovery from an unwanted or failed migration rollout uses a verified pre-migration `pg_dump -Fc` backup restore or an explicit forward corrective migration. In disposable reference-load testing, a mistaken reference load is retracted with `retractReferenceSet`.
 
-## 11. Security review (final review of Stage 3a)
+## 11. Security review (Stage 3a through Migration 0008)
 
-- Every function that is `SECURITY DEFINER` sets `search_path = pg_catalog, pg_temp` (hardened during the review from `pg_catalog, public`); all object references in function bodies are schema-qualified; there is no dynamic SQL in the workflow functions (the only `EXECUTE format` is in migration-time privilege `DO` blocks over catalog names, using `%I`).
-- EXECUTE is withdrawn from `PUBLIC` on all eleven functions; the reviewer group holds 3 and the approver group 5. Internal helpers (`identity_log_event`) are executable by nobody but the owner, so audit events cannot be forged.
-- Tests (synthetic logins, disposable database): a reviewer or approver cannot `GRANT` themselves the other group, `SET ROLE` or `SET SESSION AUTHORIZATION`, create roles or objects, replace a function, disable or drop a trigger, call the audit helper, or update, delete or truncate the audit log and decisions; the application role cannot forge audit events or run any identity function; a temporary table with a reserved name cannot hijack a definer function.
-- Residual risks: the ingestion role keeps INSERT on the two reference tables (the loader), so ingest credentials can add reference rows; reviewer identity is only as distinct as the logins an administrator issues (one shared login would be one principal).
+- Every function that is `SECURITY DEFINER` sets `search_path = pg_catalog, pg_temp`; all object references in function bodies are schema-qualified; there is no dynamic SQL in the workflow functions (the only `EXECUTE format` is in migration-time privilege `DO` blocks over catalog names, using `%I`).
+- EXECUTE is withdrawn from `PUBLIC`; under Migration `0008`, `fasalytics_reviewer` holds 3 functions and `fasalytics_approver` holds 8 functions (5 in development under `0007` prior to `0008` rollout). Internal helpers (`identity_log_event`) are executable by nobody but the owner, so audit events cannot be forged.
+- Tests (synthetic logins, disposable database): a reviewer or approver cannot `GRANT` themselves the other group, `SET ROLE` or `SET SESSION AUTHORIZATION`, create roles or objects, replace a function, disable or drop a trigger, call the audit helper, or update, delete or truncate the audit log and decisions; the application role cannot forge audit events or run any identity function; a temporary table with a reserved name cannot hijack a definer function; creator/requester/proposer/reviewer/acceptor logins cannot activate a mapping set under Migration `0008`.
+- Residual risks: the ingestion role keeps INSERT on the two reference tables, so ingest credentials can add unreviewed reference rows; reviewer/approver login separation relies on provisioning one personal login per distinct human; PostgreSQL triggers and functions cannot block a database superuser or a schema owner who alters triggers or functions.
 
 ## 12. Controlled development loading of the reference
 
-Reference data reaches a non-disposable database only through `scripts/load-lgd-reference-dev.js` (`src/reference/devLoad/`), which is separate from the disposable-only loader and has no bypass switch. It requires a one-use authorization document (at most 24 hours; pinned database identity from the PostgreSQL catalog, the 4 sets and 2,899 rows, backup checksum, restore evidence and the approved table fingerprint), a loader login that holds exactly INSERT on the two reference tables plus read access, and a typed confirmation at an interactive terminal. The four sets are inserted in one transaction, verified, and committed only if every check passes. The loader cannot write identity tables, run identity functions, update or delete reference rows, change observations, or manage roles. Districts that LGD answers with an error page (599, 601, 671) are recorded as unresolved in the page set's notes and in the report; no parent is inferred. Details: `LGD_REFERENCE_LOAD_REHEARSAL.md` section 8; migration prerequisites: `DEV_MIGRATION_CHECKLIST.md`.
+Controlled loading to a non-disposable database uses `scripts/load-lgd-reference-dev.js` (`src/reference/devLoad/`), which is separate from the disposable-only loader and has no bypass switch. It requires a one-use authorization document (at most 24 hours; pinned database identity from the PostgreSQL catalog, 4 sets and `2,899` rows, backup checksum, restore evidence and approved table fingerprint), a short-lived least-privilege loader login, and a typed terminal confirmation. This load has been completed in development (`4` sets, `2,899` rows, `0` active loader accounts remaining). Details: `LGD_REFERENCE_LOAD_REHEARSAL.md`; migration status: `DEV_MIGRATION_CHECKLIST.md`.
 
 ## 13. Stage 3b: geographic identity proposals
 

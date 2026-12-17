@@ -158,4 +158,4 @@ A fresh timestamped `pg_dump -Fc` outside Git and outside the Docker volume, SHA
 
 ## 11. Recommendation
 
-The controlled loader is implemented and rehearsed. The development load is **ready to be authorized separately**: it needs a new backup with restore evidence, an administrator-provisioned loader login, a named approver, an idle development database, and a person at a terminal. Nothing in this document or its tooling has written to development.
+The controlled loader procedure was rehearsed on disposable databases and subsequently executed cleanly in development (`4` sets, `2,899` unit rows present; `0` decisions/sets/events; `0` remaining loader accounts). The controlled loader sections above remain as the permanent procedure and security record for any future authorized reload or audit.

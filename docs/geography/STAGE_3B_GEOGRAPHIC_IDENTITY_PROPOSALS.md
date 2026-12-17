@@ -1,6 +1,6 @@
 # Stage 3b: geographic identity proposals
 
-Milestone 2.4, Stage 3b. Status: **implemented and tested on disposable databases; development was only read.** Nothing here corrects, reassigns or applies any geography. No mapping has been proposed, reviewed or accepted in any real database, and no reviewer or approver account exists.
+Milestone 2.4, Stage 3b. Historical Stage 3b development notes were produced read-only on disposable clones before `0005`–`0007` and LGD reference data were loaded into development; migrations `0000`–`0007` and the 4 LGD reference sets (`2,899` unit rows) have since been applied in development. Nothing here corrects, reassigns or applies any geography: `0` mappings have been proposed, reviewed or accepted in development, and `0` reviewer or approver accounts exist.
 
 ## 1. Purpose
 
