@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  char,
   check,
   date,
   foreignKey,
@@ -69,6 +70,9 @@ export const EVENT_TYPES = /** @type {const} */ ([
   'withdrawn',
   'superseded',
   'mapping_set_created',
+  'mapping_set_activation_requested',
+  'mapping_set_activation_cancelled',
+  'mapping_set_activation_rejected',
   'mapping_set_activated',
   'mapping_set_deactivated',
 ]);
@@ -87,6 +91,9 @@ export const mappingSet = pgTable(
     /** Login that created the set (taken from the session, not supplied). */
     createdBy: text('created_by').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    activationRequestedBy: text('activation_requested_by'),
+    activationRequestedAt: timestamp('activation_requested_at', { withTimezone: true }),
+    activationSnapshotSha256: char('activation_snapshot_sha256', { length: 64 }),
     activatedBy: text('activated_by'),
     activatedAt: timestamp('activated_at', { withTimezone: true }),
     deactivatedBy: text('deactivated_by'),
@@ -108,6 +115,22 @@ export const mappingSet = pgTable(
     check(
       'mset_active_by_ck',
       sql`${t.status} <> 'active' OR (${t.activatedBy} IS NOT NULL AND ${t.activatedAt} IS NOT NULL)`,
+    ),
+    check(
+      'mset_act_req_pair_ck',
+      sql`(${t.activationRequestedBy} IS NULL) = (${t.activationRequestedAt} IS NULL) AND (${t.activationRequestedBy} IS NULL) = (${t.activationSnapshotSha256} IS NULL)`,
+    ),
+    check(
+      'mset_act_req_hash_ck',
+      sql`${t.activationSnapshotSha256} IS NULL OR ${t.activationSnapshotSha256} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'mset_act_req_text_ck',
+      sql`${t.activationRequestedBy} IS NULL OR btrim(${t.activationRequestedBy}) <> ''`,
+    ),
+    check(
+      'mset_act_sep_creator_ck',
+      sql`${t.status} <> 'active' OR ${t.activatedBy} <> ${t.createdBy}`,
     ),
   ],
 );

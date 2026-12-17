@@ -23,13 +23,14 @@ import { readSnapshot } from '../src/geography/snapshot.js';
 import { checkDisposable } from '../src/test/disposable.js';
 import { urlFor } from '../src/test/roles.js';
 
-const KEYS = /** @type {const} */ (['revA', 'revB', 'revC', 'app1', 'app2']);
+const KEYS = /** @type {const} */ (['revA', 'revB', 'revC', 'app1', 'app2', 'app3']);
 const KIND = /** @type {const} */ ({
   revA: 'reviewer',
   revB: 'reviewer',
   revC: 'reviewer',
   app1: 'approver',
   app2: 'approver',
+  app3: 'approver',
 });
 
 const verdict = await checkDisposable();

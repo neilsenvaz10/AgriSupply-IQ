@@ -33,6 +33,9 @@ export const APPROVER_FUNCTIONS = [
   'identity_accept(uuid, uuid)',
   'identity_reject(uuid, text)',
   'mapping_set_create(text, text)',
+  'mapping_set_snapshot_hash(uuid)',
+  'mapping_set_request_activation(uuid, text)',
+  'mapping_set_cancel_activation(uuid, text)',
   'mapping_set_activate(uuid)',
   'mapping_set_deactivate(uuid)',
 ];

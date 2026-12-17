@@ -1,6 +1,6 @@
 # Official LGD reference load: rehearsal report
 
-Milestone 2.4, after the Stage 3a development migration. Status: **rehearsed, and the controlled development loader implemented and rehearsed, on disposable databases only.** The development database was not written to; it was only read (fingerprints, a `pg_dump`).
+Milestone 2.4, Stage 3a reference load documentation. Rehearsed originally on disposable clones prior to development rollout; the controlled load of the 4 official LGD reference sets (2,899 administrative-unit rows) has since been applied in the development database (verified by read-only live audit with 0 decisions, 0 mapping sets and 0 review events).
 
 ## 1. Source files and hashes
 
@@ -158,4 +158,4 @@ A fresh timestamped `pg_dump -Fc` outside Git and outside the Docker volume, SHA
 
 ## 11. Recommendation
 
-The controlled loader is implemented and rehearsed. The development load is **ready to be authorized separately**: it needs a new backup with restore evidence, an administrator-provisioned loader login, a named approver, an idle development database, and a person at a terminal. Nothing in this document or its tooling has written to development.
+The controlled loader procedure was rehearsed on disposable databases and subsequently executed cleanly in development (`4` sets, `2,899` unit rows present; `0` decisions/sets/events; `0` remaining loader accounts). The controlled loader sections above remain as the permanent procedure and security record for any future authorized reload or audit.

@@ -1,8 +1,8 @@
 # Operator runbook: geographic identity review (Stage 3c)
 
-For the operator who runs the pilot. **Nothing here has been run on the development database.** Each gate below is a separate written authorization from the owner; passing one never implies the next. Every step names its tool; every tool refuses to act outside its rules. No credential, connection string or authorization goes into Git.
+For the operator who runs the pilot. **No logins have been provisioned and no mapping workflow has been run on the development database** (`0000`–`0007` are present with 4 LGD reference sets and 2,899 rows; 0 decisions, 0 mapping sets, 0 review events). Migration `0008_mapping_set_activation_separation` is tested on disposable PostgreSQL only and must be applied to `DEV` before Gate D. Each gate below is a separate written authorization from the owner; passing one never implies the next. Every step names its tool; every tool refuses to act outside its rules. No credential, connection string or authorization goes into Git.
 
-> **Warning: the database does not enforce independent approval of mapping-set activation.** Any single approver login can activate a set, even one they filled. The independence of the activator from the acceptor(s) required in gate D is checked by the operator against the audit log (`identity_review_event`: `accepted` events versus the `mapping_set_activated` event), not by PostgreSQL. Do not activate a set without that check, and do not open gate D without the owner's explicit acceptance of this limitation or a migration that enforces it.
+> **Migration 0008 prerequisite and security boundary:** Until Migration `0008` is authorized and applied to `DEV`, `DEV` (`0006`/`0007`) allows a single approver to activate a set they filled; apply Migration `0008` and re-run `db:grant-identity` and `db:verify` before Gate D. With `0008`, PostgreSQL enforces independent activation (`mapping_set_request_activation` + independent `mapping_set_activate`, creator/requester/participant exclusion, SHA-256 snapshot verification) for all non-privileged callers and normal owner SQL, while database superusers and owners disabling triggers remain outside PostgreSQL trigger enforcement.
 
 Notation: `DEV` is the development database (`fasalytics`, 127.0.0.1:5433, PostgreSQL system identifier `7697971194938445858`). Commands run from the `database` folder. Variables such as `DATABASE_ADMIN_URL` are set in the shell for that command only (the tools read no `.env`).
 
@@ -10,7 +10,7 @@ Notation: `DEV` is the development database (`fasalytics`, 127.0.0.1:5433, Postg
 
 1. Docker Desktop is up (it has stopped on its own before); `fasalytics-db` and the other three containers are healthy.
 2. `DEV` identity: database `fasalytics`, system identifier above, PostgreSQL 17.11, not in recovery.
-3. 8 migrations applied (`SELECT count(*) FROM drizzle.__drizzle_migrations`), 28 tables, `main` at the reviewed commit, working tree clean.
+3. 8 migrations applied on `DEV` today through `0007` (or 9 migrations once authorized Migration `0008` is applied; `SELECT count(*) FROM drizzle.__drizzle_migrations`), 28 tables, `main` at the reviewed commit, working tree clean.
 4. No ingestion run active, no other writer (`pg_stat_activity` shows only idle sessions).
 5. Fingerprint of the 28 tables equals the last approved one (`database/scripts` tooling / the read-only fingerprint of the previous gate); 2,698,327 observations; 4 reference sets, 2,899 reference rows.
 6. Identity state is what the previous gate left: before gate A or B it is **0 decisions, 0 mapping sets, 0 events**.
@@ -31,10 +31,10 @@ Notation: `DEV` is the development database (`fasalytics`, 127.0.0.1:5433, Postg
 
 1. Preflight and a fresh backup (sections 0 and 1).
 2. Administrator connection from `POSTGRES_*` in the shell only: `DATABASE_ADMIN_URL` (never printed or saved).
-3. For each person: `node scripts/review-logins.js provision --person <id> --kind reviewer|approver --valid-days <n> --credential-file <path outside Git>`. At least **two reviewers and two approvers** are needed to run the pilot (the proposer, a reviewer, and two different approvers: one accepts, another activates).
+3. For each person: `node scripts/review-logins.js provision --person <id> --kind reviewer|approver --valid-days <n> --credential-file <path outside Git>`. Under Migration `0008` separation rules (`FI065`, `FI066`, `FI067`), full separation across creation, decision acceptance, activation request, and activation (as exercised in `geo-rehearse.js`) uses **three independent approvers** (and at least **two reviewers**). A minimal **two-approver** team is technically permitted by SQL only if one approver performs all permitted draft-preparation duties (creating the set, accepting decisions reviewed by independent reviewers, and requesting activation) while the second approver performs none of those duties and acts solely to authorize `mapping_set_activate`.
 4. `node scripts/review-logins.js list` shows each login in its group with its expiry.
 5. Deliver each credential file to its owner by a channel outside this repository; delete the original.
-6. Each person runs a self-check (`reviewLoginProblems`, run automatically by `geo-submit.js`): no excess privilege.
+6. Each person runs a self-check using `reviewLoginProblems` (called automatically by `geo-submit.js` for reviewers; for approver logins, verify `reviewLoginProblems(client, 'approver')` directly because `geo-submit.js` is reviewer-only and rejects approvers): no excess privilege.
 7. Post-checks: identity tables still empty; fingerprint of the 28 tables unchanged; `db:verify` passes.
 
 **Stop conditions:** any login with an attribute outside the design; a person with two logins; an expiry beyond 90 days.
@@ -70,9 +70,11 @@ Notation: `DEV` is the development database (`fasalytics`, 127.0.0.1:5433, Postg
 
 **Authorization needs:** a design reviewed first (what a reader does with `identity_decision_in_effect`, validity dates, caching, how an API labels a mapped versus an unmapped record, that observations keep their source labels), separate from this runbook.
 
-1. A **different approver than the one who accepted** the decisions activates the set: `mapping_set_activate(set)`. **Check first, by hand, that the activating login appears in no `accepted` event of the set** (this is not enforced by the database). Only one set is active; activation is reversible.
-2. Readers use `identity_decision_in_effect` through `interpretInEffect` / `resolveLabel` (read-only, fails closed, honours `valid_from` and `valid_to`).
-3. Deactivation (`mapping_set_deactivate`) takes every decision out of effect at once.
+1. Confirm Migration `0008` is applied on `DEV` (with `db:grant-identity` and `db:verify` green).
+2. One approver freezes a snapshot and requests activation: `SELECT public.mapping_set_request_activation(set, 'reason')` (returns the 64-char SHA-256 snapshot hash and blocks further `identity_accept` calls into that draft set). To withdraw or refuse a pending request, call `SELECT public.mapping_set_cancel_activation(set, 'reason')`.
+3. A **different, independent approver** (neither creator, activation requester, nor proposer/reviewer/acceptor of any decision in the set) verifies the snapshot and authorizes activation: `SELECT public.mapping_set_activate(set)`. Only one set is active; activation is reversible, and reactivating an inactive set requires a fresh request and independent approver.
+4. Readers use `identity_decision_in_effect` through `interpretInEffect` / `resolveLabel` (read-only, fails closed, honours `valid_from` and `valid_to`).
+5. Deactivation (`mapping_set_deactivate`) takes every decision out of effect at once.
 
 Never authorized by any gate: rewriting an observation, a market, a district or an alias.
 

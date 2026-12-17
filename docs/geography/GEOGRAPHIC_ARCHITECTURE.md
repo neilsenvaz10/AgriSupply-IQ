@@ -1,15 +1,17 @@
 # Geographic reference and identity decision infrastructure
 
-Milestone 2.4, Stage 3a. Status: implemented and tested on disposable PostgreSQL only. **Nothing has been applied to the development database.** No geographic mapping has been proposed, accepted or applied; no observation, market, state, district or alias row is changed by this work.
+Milestone 2.4, Stages 3a–3c + Migration 0008. Development status: migrations `0000`–`0007` (8 migrations) and the 4 official LGD reference sets (2,899 unit rows) are present in the development database with 0 decisions, 0 mapping sets and 0 review events. Migration `0008_mapping_set_activation_separation` is **implemented and tested on disposable PostgreSQL only** and has not been applied to the development database. No geographic mapping has been proposed, accepted or applied in development; no observation, market, state, district or alias row is changed by this work.
 
 ## 1. What this adds
 
-| Migration                                  | Tables                                                      | Other objects                                                                                                                              |
-| ------------------------------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `0005_geographic_reference_infrastructure` | `geo_reference_set`, `admin_unit_version`                   | `append_only_guard()`, append-only triggers, view `admin_unit_current` (security invoker), write revocation                                |
-| `0006_identity_decision_infrastructure`    | `mapping_set`, `identity_decision`, `identity_review_event` | role/guard helpers, 8 state-machine functions, guard triggers, view `identity_decision_in_effect` (security invoker), privilege revocation |
+| Migration                                    | Tables                                                      | Other objects                                                                                                                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0005_geographic_reference_infrastructure`   | `geo_reference_set`, `admin_unit_version`                   | `append_only_guard()`, append-only triggers, view `admin_unit_current` (security invoker), write revocation                                                                      |
+| `0006_identity_decision_infrastructure`      | `mapping_set`, `identity_decision`, `identity_review_event` | role/guard helpers, 8 state-machine functions, guard triggers, view `identity_decision_in_effect` (security invoker), privilege revocation                                       |
+| `0007_identity_proposal_guards`              | `identity_decision` indexes/trigger                         | `idec_open_proposal_key_uq`, `idec_proposal_evidence_uq`, `identity_state_evidence_guard()` (`FI057`)                                                                            |
+| `0008_mapping_set_activation_separation`     | `mapping_set` activation-request columns, `irev_type_ck`    | `mapping_set_snapshot_hash()`, `mapping_set_request_activation()`, `mapping_set_cancel_activation()`, hardened `identity_accept()`, `mapping_set_activate()`, `mapping_set_guard()` |
 
-The 23 existing tables and the 5 existing migrations are untouched. Both migrations are purely additive and contain no top-level `INSERT` (asserted by `schema.test.js`).
+The 23 existing tables and the 5 earlier migrations (`0000`–`0004`) are untouched. All geographic migrations are purely additive and contain no top-level `INSERT` (asserted by `schema.test.js`).
 
 ## 2. Reference model
 
@@ -29,19 +31,20 @@ Both tables are append-only (UPDATE, DELETE and TRUNCATE raise `55000`).
 
 ## 3. Approval state machine
 
-Decision states: `proposed` → `accepted` | `rejected` | `withdrawn`; `accepted` → `superseded`. No other edge exists (`FI023`); a same-status update is refused as an immutable-content change (`FI024`). Mapping sets: `draft` → `active` | `inactive`; `active` ↔ `inactive` (reversible); same-status updates `FI027`.
+Decision states: `proposed` → `accepted` | `rejected` | `withdrawn`; `accepted` → `superseded`. No other edge exists (`FI023`); a same-status update is refused as an immutable-content change (`FI024`). Mapping sets (with Migration 0008): `draft` | `inactive` → pending activation request (`mapping_set_request_activation`) → `active` (by an independent approver); cancellation or rejection clears the pending request back to `draft` | `inactive`; `active` → `inactive` (deactivation clears request fields, so reactivation requires a fresh request and independent approver); arbitrary same-status updates raise `FI027`.
 
-Writes happen only through SECURITY DEFINER functions: `identity_propose`, `identity_review`, `identity_accept`, `identity_reject`, `identity_withdraw`, `mapping_set_create`, `mapping_set_activate`, `mapping_set_deactivate`. The caller is `session_user`, never a parameter, so no reviewer identity can be supplied or invented. An owner-only guard trigger (`identity_owner_only_guard`) refuses writes unless `current_user` is the table owner (i.e. inside those functions), even for a superuser.
+Writes happen only through SECURITY DEFINER functions: `identity_propose`, `identity_review`, `identity_accept`, `identity_reject`, `identity_withdraw`, `mapping_set_create`, `mapping_set_request_activation`, `mapping_set_cancel_activation`, `mapping_set_activate`, `mapping_set_deactivate` (plus read-only `mapping_set_snapshot_hash`). The caller is `session_user`, never a parameter, so no reviewer or approver identity can be supplied or invented. An owner-only guard trigger (`identity_owner_only_guard`) refuses direct table writes unless `current_user` is the table owner. **Security boundary:** BEFORE triggers and SECURITY DEFINER separation rules bind application, ingestion, reviewer and approver logins as well as normal owner SQL, whereas PostgreSQL superusers and schema owners capable of `ALTER TABLE ... DISABLE TRIGGER` or `CREATE OR REPLACE FUNCTION` remain outside the database enforcement boundary and are governed by host/administrator audit controls.
 
 Rules enforced:
 
 - Proposer cannot review (`FI041`), nobody reviews twice (`FI042`); approver cannot be the proposer (`FI053`) or a reviewer (`FI054`).
 - One recommending reviewer is required; two distinct reviewers when `requires_two_reviewers` (generated column: `correct_state`, `merge_markets`, class A, entity kind state) (`FI056`). Any `reject` or `needs_evidence` verdict blocks acceptance (`FI055`).
-- Acceptance is one transaction: row lock, checks, status change, audit event. It targets an existing draft set (`FI052`).
+- Acceptance is one transaction: row lock, checks, status change, audit event. It targets an existing draft set (`FI052`) with no pending activation request (`FI063`).
+- Two-approver activation separation (Migration 0008): a non-empty set (`FI069`) freezes a canonical UTF-8 JSONB SHA-256 snapshot (`mapping_set_snapshot_hash`) covering all `accepted`/`superseded` decisions in the set and their referenced `admin_unit_version` / `geo_reference_set` fingerprints (`mapping_set_request_activation`). Activation (`mapping_set_activate`) requires a pending request (`FI064`), verifies snapshot equality (`FI068`), and refuses the set creator (`FI065`, also check constraint `mset_act_sep_creator_ck`), the activation requester (`FI066`), and anyone who proposed, reviewed or accepted any `accepted` or `superseded` decision in the set (`FI067`, checking both decision columns and `identity_review_event`).
 - No conflicting active accepted mapping: unique indexes allow one accepted decision per label per mapping set, one per subject market/kind per set, and one superseding decision per decision. A conflict surfaces as `FI058` or `23505`; concurrent approvals cannot bypass the indexes.
-- `identity_review_event` is append-only and records every action with actor, role and time. Accepted-decision history is protected from update and delete.
+- `identity_review_event` is append-only and records every action with actor, role and time, including `mapping_set_activation_requested`, `mapping_set_activation_cancelled` and `mapping_set_activation_rejected`. Accepted-decision history is protected from update and delete.
 - A login in both reviewer and approver groups, or in neither, is refused (`FI010`/`FI011`); wrong role for an action `FI012`.
-- Other codes: `FI020` direct write, `FI021`/`FI022` creation state/actor, `FI025`/`FI026`/`FI028` mapping-set rules, `FI030`/`FI031` proposal target/supersession, `FI040` unknown verdict, `FI043` reason required, `FI044` only the proposer withdraws, `FI050` not found, `FI051` wrong status, `FI061`/`FI062` activation rules.
+- Other codes: `FI020` direct write, `FI021`/`FI022` creation/request state or actor mismatch, `FI025`/`FI026`/`FI028` mapping-set rules, `FI030`/`FI031` proposal target/supersession, `FI040` unknown verdict, `FI043` reason required, `FI044` only the proposer withdraws, `FI050` not found, `FI051` wrong status, `FI061`/`FI062`/`FI063`/`FI064`/`FI065`/`FI066`/`FI067`/`FI068`/`FI069`/`FI070` activation and two-person separation rules.
 
 Mapping-set semantics: a draft accepts decisions; activating one replaces the single active set (`mset_one_active_uq`); "in effect" is the view `identity_decision_in_effect` (accepted decisions of the active set). Superseding flips the old decision only inside the same draft set; across sets it is lineage only. **Nothing is applied to the registry**; applying mappings is a later, separately approved stage.
 
@@ -65,7 +68,7 @@ Identity: `mset_one_active_uq` (one active set), `idec_one_accepted_label_uq`, o
 
 ## 7. Disposable test results
 
-Verified disposable PostgreSQL 17 containers only (the guard checks every connection string including `DATABASE_ADMIN_URL`). `npm run test:disposable`: 16 files passed, 363 tests passed, 14 skipped, 75/75 `db:verify` checks, fresh upgrade of the Phase 1 baseline through 0006 (7 migrations), migration idempotence, concurrency and rollback tests, read-only app role, real official load/reload/retract. Four views are asserted `security_invoker`. Lint, prettier, `tsc` and `drizzle-kit check` clean.
+Verified on ephemeral disposable PostgreSQL 17 containers only via `npm run test:disposable` (the disposable guard verifies every connection string including `DATABASE_ADMIN_URL` and strips inherited development URLs): fresh Phase 1 baseline (`0000`) upgrade through Migration `0008` (9 migrations total), migration idempotence, `75/75` `db:verify` privilege checks, four views asserted `security_invoker`, full integration/concurrency/adversarial suites, read-only app role, and official reference load/reload/retract tests. Static checks (`eslint`, Prettier, `tsc`, `drizzle-kit check`) clean.
 
 ## 8. Known limitations
 
@@ -74,31 +77,31 @@ Verified disposable PostgreSQL 17 containers only (the guard checks every connec
 - Districts 599, 601, 671: parent state unknown in the downloads.
 - 88 districts' pages were fetched before the fetch log existed (their hashes are in the manifest).
 - Real reviewer/approver logins do not exist yet.
-- The identity workflow is tested with synthetic fixtures; no real decision exists.
+- The identity workflow is tested with synthetic fixtures on disposable PostgreSQL; no real decision exists in development.
 
-## 9. Development migration prerequisites
+## 9. Development migration prerequisites (pending Migration 0008 rollout)
 
-Before 0005/0006 are applied to the development database (not done; needs explicit approval): a verified backup; `database/init` group roles created in the dev cluster (`fasalytics_reviewer`, `fasalytics_approver`) as an administrator; run migrations with the owner role; run `db:grant-identity` and the ingest-privilege script; run `db:verify`; confirm observations and the original 23 tables are byte-identical afterwards.
+Migrations `0005`–`0007` (8 total) and the 4 LGD reference sets (`2,899` rows) are already present in development (`0` decisions, `0` mapping sets, `0` review events). Before applying Migration `0008` to development (not done; requires explicit authorization): take a fresh `pg_dump -Fc` backup with SHA-256 verification and a disposable restore rehearsal; verify database identity; run `db:migrate` (9 total migrations) as the migrator role; run `db:grant-identity`, `db:grant-ingest`, and `db:verify`; confirm the `2,698,327` observations and `2,899` reference rows remain byte-identical afterwards.
 
 ## 10. Rollback
 
-Migrations are additive, so rollback is dropping the five tables, two views, eight functions and helper functions in reverse order (`mapping_set` family first), then removing the journal rows for 0005/0006. Because nothing in existing tables references them, this cannot affect observations. A mistaken reference load is removed with `retractReferenceSet`, not by hand.
+Migrations are additive and nothing in the observation or registry tables references them. Rollback never involves manually deleting rows from `drizzle.__drizzle_migrations`; recovery from an unwanted or failed migration rollout uses a verified pre-migration `pg_dump -Fc` backup restore or an explicit forward corrective migration. In disposable reference-load testing, a mistaken reference load is retracted with `retractReferenceSet`.
 
-## 11. Security review (final review of Stage 3a)
+## 11. Security review (Stage 3a through Migration 0008)
 
-- Every function that is `SECURITY DEFINER` sets `search_path = pg_catalog, pg_temp` (hardened during the review from `pg_catalog, public`); all object references in function bodies are schema-qualified; there is no dynamic SQL in the workflow functions (the only `EXECUTE format` is in migration-time privilege `DO` blocks over catalog names, using `%I`).
-- EXECUTE is withdrawn from `PUBLIC` on all eleven functions; the reviewer group holds 3 and the approver group 5. Internal helpers (`identity_log_event`) are executable by nobody but the owner, so audit events cannot be forged.
-- Tests (synthetic logins, disposable database): a reviewer or approver cannot `GRANT` themselves the other group, `SET ROLE` or `SET SESSION AUTHORIZATION`, create roles or objects, replace a function, disable or drop a trigger, call the audit helper, or update, delete or truncate the audit log and decisions; the application role cannot forge audit events or run any identity function; a temporary table with a reserved name cannot hijack a definer function.
-- Residual risks: the ingestion role keeps INSERT on the two reference tables (the loader), so ingest credentials can add reference rows; reviewer identity is only as distinct as the logins an administrator issues (one shared login would be one principal).
+- Every function that is `SECURITY DEFINER` sets `search_path = pg_catalog, pg_temp`; all object references in function bodies are schema-qualified; there is no dynamic SQL in the workflow functions (the only `EXECUTE format` is in migration-time privilege `DO` blocks over catalog names, using `%I`).
+- EXECUTE is withdrawn from `PUBLIC`; under Migration `0008`, `fasalytics_reviewer` holds 3 functions and `fasalytics_approver` holds 8 functions (5 in development under `0007` prior to `0008` rollout). Internal helpers (`identity_log_event`) are executable by nobody but the owner, so audit events cannot be forged.
+- Tests (synthetic logins, disposable database): a reviewer or approver cannot `GRANT` themselves the other group, `SET ROLE` or `SET SESSION AUTHORIZATION`, create roles or objects, replace a function, disable or drop a trigger, call the audit helper, or update, delete or truncate the audit log and decisions; the application role cannot forge audit events or run any identity function; a temporary table with a reserved name cannot hijack a definer function; creator/requester/proposer/reviewer/acceptor logins cannot activate a mapping set under Migration `0008`.
+- Residual risks: the ingestion role keeps INSERT on the two reference tables, so ingest credentials can add unreviewed reference rows; reviewer/approver login separation relies on provisioning one personal login per distinct human; PostgreSQL triggers and functions cannot block a database superuser or a schema owner who alters triggers or functions.
 
 ## 12. Controlled development loading of the reference
 
-Reference data reaches a non-disposable database only through `scripts/load-lgd-reference-dev.js` (`src/reference/devLoad/`), which is separate from the disposable-only loader and has no bypass switch. It requires a one-use authorization document (at most 24 hours; pinned database identity from the PostgreSQL catalog, the 4 sets and 2,899 rows, backup checksum, restore evidence and the approved table fingerprint), a loader login that holds exactly INSERT on the two reference tables plus read access, and a typed confirmation at an interactive terminal. The four sets are inserted in one transaction, verified, and committed only if every check passes. The loader cannot write identity tables, run identity functions, update or delete reference rows, change observations, or manage roles. Districts that LGD answers with an error page (599, 601, 671) are recorded as unresolved in the page set's notes and in the report; no parent is inferred. Details: `LGD_REFERENCE_LOAD_REHEARSAL.md` section 8; migration prerequisites: `DEV_MIGRATION_CHECKLIST.md`.
+Controlled loading to a non-disposable database uses `scripts/load-lgd-reference-dev.js` (`src/reference/devLoad/`), which is separate from the disposable-only loader and has no bypass switch. It requires a one-use authorization document (at most 24 hours; pinned database identity from the PostgreSQL catalog, 4 sets and `2,899` rows, backup checksum, restore evidence and approved table fingerprint), a short-lived least-privilege loader login, and a typed terminal confirmation. This load has been completed in development (`4` sets, `2,899` rows, `0` active loader accounts remaining). Details: `LGD_REFERENCE_LOAD_REHEARSAL.md`; migration status: `DEV_MIGRATION_CHECKLIST.md`.
 
 ## 13. Stage 3b: geographic identity proposals
 
 A deterministic, read-only discrepancy analysis (`src/geography/`, `scripts/geo-analyze.js`) compares the registry and aliases with the loaded LGD reference and prepares candidate proposals for the review workflow of this document, without submitting, accepting or applying anything. See `STAGE_3B_GEOGRAPHIC_IDENTITY_PROPOSALS.md`.
 
-## 14. Stage 3c: controlled identity review
+## 14. Stage 3c and Migration 0008: controlled identity review
 
-Personal reviewer and approver logins (`src/identity/logins.js`, `scripts/review-logins.js`), a pilot selector, a command-line submitter for pilot proposals, a read-only interpretation of accepted decisions, and a rehearsal harness are described in `STAGE_3C_REVIEW_PREPARATION.md` and `STAGE_3C_OPERATOR_RUNBOOK.md`. **Known limitation:** the database does not enforce independent approval of mapping-set _activation_ (any single approver can activate a set, even one they filled); this is an operating rule until a migration enforces it. No login, mapping set or decision exists in development.
+Personal reviewer and approver logins (`src/identity/logins.js`, `scripts/review-logins.js`), a pilot selector, a command-line submitter for pilot proposals, a read-only interpretation of accepted decisions, and a rehearsal harness are described in `STAGE_3C_REVIEW_PREPARATION.md` and `STAGE_3C_OPERATOR_RUNBOOK.md`. **Two-approver activation fix:** Migration `0008_mapping_set_activation_separation` closes the single-approver activation weakness in disposable PostgreSQL (enforcing independent activation requests, creator/requester/participant exclusion, and SHA-256 snapshot verification). In the development database (`0007` applied), Migration `0008` is pending explicit authorization and rollout; no login, mapping set or decision exists in development.

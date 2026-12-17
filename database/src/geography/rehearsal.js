@@ -14,9 +14,9 @@ import { submitWithRetry, toProposeCall } from './workflow.js';
  *
  * @param {object} input
  * @param {{ query: Function, connect: Function }} input.owner
- * @param {Record<'revA' | 'revB' | 'revC' | 'app1' | 'app2', any>} input.pools
+ * @param {Record<'revA' | 'revB' | 'revC' | 'app1' | 'app2' | 'app3', any>} input.pools
  * @param {{ query: Function }} input.reader
- * @param {Record<'revA' | 'revB' | 'revC' | 'app1' | 'app2', string>} input.names the login names, as the audit log records them
+ * @param {Record<'revA' | 'revB' | 'revC' | 'app1' | 'app2' | 'app3', string>} input.names the login names, as the audit log records them
  * @param {any[]} input.proposals five pilot proposals (see pilot.js)
  * @param {string} input.tag short unique text for mapping-set codes
  * @returns {Promise<{ checks: Array<{ name: string, ok: boolean, detail?: string }>, summary: any }>}
@@ -255,11 +255,38 @@ export async function runRehearsal({ owner, pools, reader, names, proposals, tag
       (await codeOf(owner.query('DELETE FROM identity_review_event'))) === '55000',
   );
 
-  // ---- read-only interpretation: nothing is in effect until the set is activated
+  // ---- read-only interpretation: nothing is in effect until requested and independently activated
   const inEffect = async () =>
     (await reader.query('SELECT * FROM identity_decision_in_effect')).rows;
   check('before activation nothing is in effect', (await inEffect()).length === 0);
-  await pools.app1.query('SELECT public.mapping_set_activate($1)', [winnerSet]);
+  check(
+    'direct activation without a pending activation request is refused',
+    (await codeOf(pools.app3.query('SELECT public.mapping_set_activate($1)', [winnerSet]))) ===
+      'FI064',
+  );
+  const reqHash = (
+    await pools.app1.query('SELECT public.mapping_set_request_activation($1, $2) AS h', [
+      winnerSet,
+      'rehearsal: request activation',
+    ])
+  ).rows[0].h;
+  check(
+    'requesting activation produces a 64-character sha256 snapshot hash',
+    /^[0-9a-f]{64}$/.test(reqHash),
+  );
+  check(
+    'the creator or activation requester cannot activate the mapping set',
+    ['FI065', 'FI066'].includes(
+      await codeOf(pools.app1.query('SELECT public.mapping_set_activate($1)', [winnerSet])),
+    ),
+  );
+  check(
+    'an approver who accepted decisions in the mapping set cannot activate it',
+    ['FI065', 'FI067'].includes(
+      await codeOf(pools.app2.query('SELECT public.mapping_set_activate($1)', [winnerSet])),
+    ),
+  );
+  await pools.app3.query('SELECT public.mapping_set_activate($1)', [winnerSet]);
   const active = interpretInEffect(await inEffect());
   check(
     'after activation exactly the accepted decisions are in effect',
@@ -289,6 +316,66 @@ export async function runRehearsal({ owner, pools, reader, names, proposals, tag
     'deactivating the set takes every decision out of effect (reversal)',
     (await inEffect()).length === 0,
   );
+  check(
+    'reactivating a deactivated set without a fresh request is refused',
+    (await codeOf(pools.app3.query('SELECT public.mapping_set_activate($1)', [winnerSet]))) ===
+      'FI064',
+  );
+  await pools.app2.query('SELECT public.mapping_set_request_activation($1, $2)', [
+    winnerSet,
+    'rehearsal: request reactivation',
+  ]);
+  await pools.app3.query('SELECT public.mapping_set_activate($1)', [winnerSet]);
+  check(
+    'reactivating with a fresh request and independent approver puts the accepted decisions back in effect',
+    interpretInEffect(await inEffect()).count === 3,
+  );
+  await pools.app1.query('SELECT public.mapping_set_deactivate($1)', [winnerSet]);
+  check('final deactivation clears every decision out of effect', (await inEffect()).length === 0);
+
+  // ---- final audit attribution after activation, deactivation and reactivation
+  const finalEvents = await rows(
+    'SELECT id, event_type, mapping_set_id, actor, actor_role FROM identity_review_event ORDER BY id',
+  );
+  check(
+    'every audit event including activation and deactivation names one of the synthetic logins',
+    finalEvents.every((e) => known.has(e.actor)),
+  );
+  check(
+    'every post-activation event actor acted only in their own role',
+    finalEvents.every(
+      (e) =>
+        (e.actor_role === 'reviewer') === [names.revA, names.revB, names.revC].includes(e.actor),
+    ),
+  );
+  const winnerSetEvents = finalEvents.filter((e) => e.mapping_set_id === winnerSet);
+  check(
+    'post-activation audit trail attributes request, independent activation and deactivation to the acting approvers',
+    winnerSetEvents.some(
+      (e) =>
+        e.event_type === 'mapping_set_activation_requested' &&
+        e.actor === names.app1 &&
+        e.actor_role === 'approver',
+    ) &&
+      winnerSetEvents.some(
+        (e) =>
+          e.event_type === 'mapping_set_activation_requested' &&
+          e.actor === names.app2 &&
+          e.actor_role === 'approver',
+      ) &&
+      winnerSetEvents.filter(
+        (e) =>
+          e.event_type === 'mapping_set_activated' &&
+          e.actor === names.app3 &&
+          e.actor_role === 'approver',
+      ).length === 2 &&
+      winnerSetEvents.filter(
+        (e) =>
+          e.event_type === 'mapping_set_deactivated' &&
+          e.actor === names.app1 &&
+          e.actor_role === 'approver',
+      ).length === 2,
+  );
 
   // ---- acceptance rewrote nothing
   const after = await fingerprint();
@@ -306,7 +393,7 @@ export async function runRehearsal({ owner, pools, reader, names, proposals, tag
     decisions: await rows(
       'SELECT status, count(*)::int AS n FROM identity_decision GROUP BY 1 ORDER BY 1',
     ),
-    events: events.length,
+    events: finalEvents.length,
     otherTablesChanged: changed,
     observations: Object.fromEntries(
       [

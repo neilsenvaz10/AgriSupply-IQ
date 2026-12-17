@@ -35,7 +35,7 @@ const tag = suffix()
   .toLowerCase()
   .replace(/[^a-z0-9]/g, '');
 const DB = `s3a_rev_${tag}`.slice(0, 40);
-const KEYS = /** @type {const} */ (['revA', 'revB', 'revC', 'app1', 'app2']);
+const KEYS = /** @type {const} */ (['revA', 'revB', 'revC', 'app1', 'app2', 'app3']);
 /** @type {Record<string, 'reviewer' | 'approver'>} */
 const KIND = {
   revA: 'reviewer',
@@ -43,6 +43,7 @@ const KIND = {
   revC: 'reviewer',
   app1: 'approver',
   app2: 'approver',
+  app3: 'approver',
 };
 
 describeIntegration(
@@ -284,7 +285,7 @@ describeIntegration(
       });
       const failed = result.checks.filter((c) => !c.ok);
       expect(failed, JSON.stringify(failed)).toEqual([]);
-      expect(result.checks.length).toBeGreaterThanOrEqual(30);
+      expect(result.checks.length).toBeGreaterThanOrEqual(36);
       expect(result.summary.otherTablesChanged).toEqual([]);
     }, 180_000);
 

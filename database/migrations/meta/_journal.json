@@ -57,6 +57,13 @@
       "when": 1792590685381,
       "tag": "0007_identity_proposal_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797526578589,
+      "tag": "0008_mapping_set_activation_separation",
+      "breakpoints": true
     }
   ]
 }
