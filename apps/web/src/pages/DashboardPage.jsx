@@ -1,420 +1,900 @@
-import { useMemo, useState } from 'react';
-import { LoadMore, MandiObservationCard, PriceSeriesChart } from '../components/market/historical';
+import { useEffect, useMemo, useState } from 'react';
+import { CoverageOverview } from '../components/market/CoverageOverview';
+import { DataQualityPanel } from '../components/market/DataQualityPanel';
+import {
+  Chip,
+  DistrictLine,
+  HistoricalBadge,
+  LoadMore,
+  MandiObservationCard,
+  PriceSeriesChart,
+  VerificationChip,
+  WindowControls,
+} from '../components/market/historical';
 import { MaterialIcon } from '../components/ui/MaterialIcon';
+import { RegistrySelect, SearchField } from '../components/ui/controls';
+import { DataState } from '../components/ui/DataState';
 import {
   Card,
   EmptyState,
   InfoBanner,
   LinkButton,
-  PreviewBadge,
-  Skeleton,
   SkeletonCard,
 } from '../components/ui/primitives';
-import { RegistrySelect } from '../components/ui/controls';
-import { DataState } from '../components/ui/DataState';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   useCommodityCatalogue,
   useCoverage,
-  useMandiComparison,
   useMandiObservations,
+  useMandiSummary,
+  useMarketDirectory,
+  useStates,
 } from '../services/agri';
-import { addDays, formatDate } from '../services/agri/format';
+import { addDays, formatCount, formatDate, formatRupees } from '../services/agri/format';
+import { MAX_RANGE_DAYS, spanDays } from '../services/agri/historical';
 
-const CHART_DAYS = 90;
+const DEFAULT_WINDOW_DAYS = 90;
+const OBSERVATION_LIMIT = 25;
 
-/** Empty donut ring (Stitch allocation teaser) with no segments: nothing has been allocated. */
-function EmptyDonut() {
+/** Delays server-side mandi directory search until typing pauses. */
+function useDebounced(value, delayMs = 300) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+const DISTRICT_STATUS_OPTIONS = [
+  { value: 'resolved', label: 'District resolved' },
+  { value: 'unresolved', label: 'District unresolved' },
+];
+
+/** Checks that two mandi summaries can be compared numerically without mixing currencies, units, or unit bases. */
+function hasCompatibleUnits(a, b) {
+  if (!a || !b || a.mixed_units || b.mixed_units) return false;
+  if (!a.price_unit || !b.price_unit) return true;
   return (
-    <div className="relative h-20 w-20 shrink-0" aria-hidden="true">
-      <svg className="h-full w-full -rotate-90" viewBox="0 0 36 36">
-        <circle cx="18" cy="18" r="14" fill="none" stroke="#eceeec" strokeWidth="5" />
-      </svg>
-      <div className="absolute inset-0 flex items-center justify-center font-label-md text-label-md font-bold text-outline">
-        —
-      </div>
-    </div>
+    a.price_currency === b.price_currency &&
+    a.price_unit === b.price_unit &&
+    a.unit_basis === b.unit_basis
   );
 }
 
-/** Empty chart frame (Stitch trajectory chart) with grid lines only, no series. */
-function EmptyChart() {
-  return (
-    <div
-      className="relative h-40 w-full pt-2"
-      role="img"
-      aria-label="Price chart: select a mandi to plot its historical prices"
-    >
-      <svg
-        className="h-full w-full overflow-visible"
-        preserveAspectRatio="none"
-        viewBox="0 0 320 120"
-        aria-hidden="true"
-      >
-        {[20, 60, 100].map((y) => (
-          <line
-            key={y}
-            x1="0"
-            x2="320"
-            y1={y}
-            y2={y}
-            stroke="#e1e3e1"
-            strokeDasharray="3 3"
-            strokeWidth="1"
-          />
-        ))}
-      </svg>
-      <p className="absolute inset-0 flex items-center justify-center px-space-md text-center font-label-md text-label-md text-on-surface-variant">
-        Select a mandi to plot its historical prices
-      </p>
-    </div>
-  );
+/** Formats a summary unit basis clearly without inventing independent confirmation. */
+function describeUnitProvenance(summary) {
+  if (summary.mixed_units) return 'Mixed units / bases — not aggregated';
+  if (!summary.price_unit) return 'No priced observations in window';
+  const currency = summary.price_currency ?? 'INR';
+  const basis =
+    summary.unit_basis === 'assumed_from_documentation'
+      ? 'assumed from documentation, not independently confirmed'
+      : (summary.unit_basis ?? 'source stated');
+  return `${currency}/${summary.price_unit} (${basis})`;
 }
 
+/**
+ * Historical Market Intelligence Dashboard (Milestone 10.1–10.3).
+ * Reads only verified historical mandi observations and summary endpoints (is_live: false).
+ */
 export function DashboardPage() {
   useDocumentTitle('Dashboard');
-  const comparison = useMandiComparison();
-  const coverage = useCoverage();
-  const catalogue = useCommodityCatalogue();
-  const [chosenCommodity, setChosenCommodity] = useState('');
-  const [marketId, setMarketId] = useState('');
 
-  // Only commodities that actually have mandi-level observations can be priced here. Until the
-  // user chooses, the one with the most observations is shown, and the page says so.
+  const [selectedCommodityId, setSelectedCommodityId] = useState('');
+  const [stateId, setStateId] = useState('');
+  const [districtStatus, setDistrictStatus] = useState('');
+  const [marketSearch, setMarketSearch] = useState('');
+  const searchQuery = useDebounced(marketSearch.trim());
+  const [marketId, setMarketId] = useState('');
+  const [compareMarketId, setCompareMarketId] = useState('');
+  const [windowEdit, setWindowEdit] = useState(
+    /** @type {{ from: string, to: string } | null} */ (null),
+  );
+
+  const coverage = useCoverage();
+  const states = useStates();
+  const catalogue = useCommodityCatalogue();
+  const directory = useMarketDirectory({ stateId, districtStatus, q: searchQuery });
+
   const mandiCommodities = useMemo(
     () =>
       catalogue.status === 'ready'
-        ? catalogue.data.items
-            .filter((c) => c.coverage.mandi_daily.observations > 0)
-            .sort(
-              (a, b) => b.coverage.mandi_daily.observations - a.coverage.mandi_daily.observations,
-            )
+        ? catalogue.data.items.filter((c) => c.coverage.mandi_daily.observations > 0)
         : [],
     [catalogue],
   );
-  const commodity =
-    mandiCommodities.find((c) => c.id === chosenCommodity) ?? mandiCommodities[0] ?? null;
-  const lastDate = commodity?.coverage.mandi_daily.last_date ?? null;
-
-  // Latest observation day of the commodity: every mandi that reported on it.
-  const latest = useMandiObservations(
-    { commodityId: commodity?.id ?? '', from: lastDate ?? '', to: lastDate ?? '' },
-    { enabled: Boolean(commodity && lastDate), pageSize: 100 },
+  const stateOnlyCount = useMemo(
+    () =>
+      catalogue.status === 'ready'
+        ? catalogue.data.items.filter(
+            (c) =>
+              c.coverage.mandi_daily.observations === 0 && c.coverage.state_daily.observations > 0,
+          ).length
+        : 0,
+    [catalogue],
   );
-  const marketOptions = useMemo(() => {
-    const seen = new Map();
-    for (const r of latest.items) seen.set(r.market.id, r.market.name);
-    return [...seen]
-      .map(([value, label]) => ({ value, label }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-  }, [latest.items]);
-  const activeMarketId = marketOptions.some((o) => o.value === marketId) ? marketId : '';
 
-  // The chosen mandi's own history for the last 90 days of its data: points exactly as observed.
-  const series = useMandiObservations(
+  const commodityId = selectedCommodityId || mandiCommodities[0]?.id || '';
+  const commodity = mandiCommodities.find((c) => c.id === commodityId) ?? null;
+
+  const cov = coverage.status === 'ready' ? coverage.data.coverage : null;
+  const datasetLast = cov?.granularities.mandi_daily.last_date ?? null;
+  const commodityLast = commodity?.coverage.mandi_daily.last_date ?? null;
+  const windowEnd = commodityLast ?? datasetLast;
+
+  const defaultWindow = windowEnd
+    ? { from: addDays(windowEnd, -(DEFAULT_WINDOW_DAYS - 1)), to: windowEnd }
+    : null;
+  const win = windowEdit ?? defaultWindow;
+  const windowValid = Boolean(
+    win && win.from && win.to && win.from <= win.to && spanDays(win.from, win.to) <= MAX_RANGE_DAYS,
+  );
+
+  const summaryQuery = useMandiSummary(
     {
-      marketId: activeMarketId,
-      commodityId: commodity?.id ?? '',
-      from: lastDate ? addDays(lastDate, -(CHART_DAYS - 1)) : '',
-      to: lastDate ?? '',
+      commodityId,
+      stateId,
+      marketId,
+      districtStatus,
+      from: win?.from ?? '',
+      to: win?.to ?? '',
     },
-    { enabled: Boolean(activeMarketId && commodity && lastDate), pageSize: 500 },
+    {
+      enabled: Boolean(commodityId && windowValid),
+      unavailableReason:
+        !windowValid && win
+          ? `Select a valid date window (from <= to, at most ${MAX_RANGE_DAYS} days).`
+          : 'Waiting for commodity coverage metadata.',
+    },
   );
-  const points = series.items
-    .filter((r) => r.modal_price !== null)
-    .map((r) => ({ id: r.id, date: r.observed_date, value: r.modal_price }));
+
+  const observations = useMandiObservations(
+    {
+      commodityId,
+      stateId,
+      marketId,
+      districtStatus,
+      from: win?.from ?? '',
+      to: win?.to ?? '',
+    },
+    {
+      enabled: Boolean(commodityId && windowValid),
+      unavailableReason:
+        !windowValid && win
+          ? `Select a valid date window (from <= to, at most ${MAX_RANGE_DAYS} days).`
+          : 'Waiting for commodity coverage metadata.',
+      pageSize: OBSERVATION_LIMIT,
+    },
+  );
+
+  const commodityOptions = mandiCommodities.map((c) => ({
+    value: c.id,
+    label: `${c.name} (${formatCount(c.coverage.mandi_daily.observations)} rows)`,
+  }));
+  const stateOptions =
+    states.status === 'ready' ? states.data.items.map((s) => ({ value: s.id, label: s.name })) : [];
+  const marketOptions = directory.items.map((m) => ({
+    value: m.id,
+    label:
+      m.district_status === 'unresolved'
+        ? `${m.name} (${m.state.name} · district unresolved)`
+        : `${m.name} (${m.district?.name ?? m.state.name})`,
+  }));
+  const selectedStateName = stateOptions.find((o) => o.value === stateId)?.label ?? null;
+  const districtScopeLabel =
+    districtStatus === 'resolved'
+      ? 'District resolved only'
+      : districtStatus === 'unresolved'
+        ? 'District unresolved only'
+        : 'All district statuses';
+  const selectedMarket = directory.items.find((m) => m.id === marketId) ?? null;
+  const activeCompareMarketId =
+    compareMarketId && compareMarketId !== marketId ? compareMarketId : '';
+  const compareMarket = directory.items.find((m) => m.id === activeCompareMarketId) ?? null;
+  const compareMarketOptions = marketOptions.filter((o) => o.value !== marketId);
+  const compareSummaryQuery = useMandiSummary(
+    {
+      commodityId,
+      stateId,
+      marketId: activeCompareMarketId,
+      districtStatus,
+      from: win?.from ?? '',
+      to: win?.to ?? '',
+    },
+    {
+      enabled: Boolean(activeCompareMarketId && commodityId && windowValid),
+      unavailableReason: !windowValid
+        ? `Select a valid date window (from <= to, at most ${MAX_RANGE_DAYS} days).`
+        : 'Select a second mandi above to compare historical gross prices.',
+    },
+  );
+  const windowCalendarDays = win && windowValid ? spanDays(win.from, win.to) : 0;
+
+  const latestDayShortcut =
+    !stateId && !marketId && !districtStatus && commodityLast ? commodityLast : null;
+  const hasActiveFilters = Boolean(
+    selectedCommodityId ||
+    stateId ||
+    districtStatus ||
+    marketSearch ||
+    marketId ||
+    compareMarketId ||
+    windowEdit,
+  );
+  const resetAllFilters = () => {
+    setSelectedCommodityId('');
+    setStateId('');
+    setDistrictStatus('');
+    setMarketSearch('');
+    setMarketId('');
+    setCompareMarketId('');
+    setWindowEdit(null);
+  };
+
+  const noMandiCommodities = catalogue.status === 'ready' && mandiCommodities.length === 0;
+  const kpiStatus =
+    catalogue.status === 'error'
+      ? 'error'
+      : catalogue.status === 'loading'
+        ? 'loading'
+        : noMandiCommodities
+          ? 'ready'
+          : summaryQuery.status;
+  const kpiReason = catalogue.status === 'error' ? catalogue.reason : summaryQuery.reason;
+  const kpiRetry = catalogue.status === 'error' ? catalogue.retry : summaryQuery.retry;
 
   return (
-    <div className="flex flex-col gap-space-md">
-      <section aria-labelledby="page-title" className="flex flex-col gap-space-xs">
-        <div className="flex flex-wrap items-center justify-between gap-space-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-high px-2.5 py-1 font-label-xs text-label-xs font-semibold text-on-surface-variant shadow-sm">
-            <MaterialIcon name="location_on" className="text-[15px] text-outline" />
-            Location not set
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-high px-2 py-0.5 font-label-xs text-label-xs font-medium text-on-surface-variant">
-            <span className="h-1.5 w-1.5 rounded-full bg-outline" aria-hidden="true" />
-            {coverage.status === 'ready'
-              ? `Historical data to ${formatDate(coverage.data.coverage.granularities.mandi_daily.last_date)} · not a live feed`
-              : 'Historical data · not a live feed'}
-          </span>
-        </div>
-        <div className="mt-1 flex flex-wrap items-start justify-between gap-space-sm">
-          <div>
-            <h1
-              id="page-title"
-              className="font-headline-lg-mobile text-headline-lg-mobile tracking-tight text-on-surface md:text-headline-lg"
-            >
-              राम राम! <span aria-hidden="true">🌾</span> Welcome to FASALYTICS
-            </h1>
-            <p className="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">
-              Your selling decisions will be planned here: where, when and how much to sell.
-            </p>
-          </div>
-          <PreviewBadge />
-        </div>
-      </section>
-
-      <InfoBanner icon="notifications_off">
-        Weather and transport alerts will appear here when an alert source is connected.
-      </InfoBanner>
-
-      <div className="grid grid-cols-1 gap-space-md lg:grid-cols-12">
-        <div className="flex flex-col gap-space-md lg:col-span-7">
-          {/* Selected commodity & harvest lot (Stitch crop chips + lot strip) */}
-          <section aria-labelledby="commodity-heading" className="flex flex-col gap-space-xs">
-            <div className="flex items-center justify-between">
-              <h2
-                id="commodity-heading"
-                className="font-label-sm text-label-sm font-bold uppercase tracking-wider text-on-surface-variant"
-              >
-                Selected commodity
-              </h2>
-              <span className="flex items-center gap-0.5 font-label-xs text-label-xs font-semibold text-outline">
-                Edit lot <MaterialIcon name="tune" className="text-[14px]" />
-              </span>
-            </div>
-            <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2">
-              <RegistrySelect
-                label="Commodity"
-                placeholder="Select a commodity"
-                unavailable={mandiCommodities.length === 0}
-                options={mandiCommodities.map((c) => ({ value: c.id, label: c.name }))}
-                value={commodity?.id ?? ''}
-                onChange={(value) => {
-                  setChosenCommodity(value);
-                  setMarketId('');
-                }}
-              />
-              <RegistrySelect
-                label="Market or mandi"
-                placeholder="Select a market"
-                unavailable={marketOptions.length === 0}
-                options={marketOptions}
-                value={activeMarketId}
-                onChange={setMarketId}
-              />
-            </div>
-            {commodity ? (
-              <p className="font-label-xs text-label-xs text-on-surface-variant">
-                {chosenCommodity
-                  ? ''
-                  : 'Showing the commodity with the most mandi observations until you choose one. '}
-                Mandis listed are those that reported on {formatDate(lastDate)}, the commodity’s
-                latest historical day
-                {latest.pagination?.has_more
-                  ? '; load more observations to list further mandis'
-                  : ''}
-                .
-              </p>
-            ) : null}
-            <div className="flex items-center gap-1.5 rounded-lg bg-surface-container-low p-2.5 font-label-xs text-label-xs text-on-surface-variant">
-              <MaterialIcon name="inventory_2" className="text-[16px] text-outline" />
-              <span>Harvest lot: not set. Quantity and grade will be entered here.</span>
-            </div>
-          </section>
-
-          {/* Recommendation card (Stitch hero), without any invented recommendation */}
-          <section
-            aria-labelledby="recommendation-heading"
-            className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-primary via-primary-container to-secondary p-5 text-on-primary shadow-xl"
+    <div className="flex flex-col gap-space-lg">
+      <div className="flex flex-col gap-space-xs">
+        <div className="flex flex-wrap items-start justify-between gap-space-sm">
+          <h1
+            id="page-title"
+            className="font-headline-lg-mobile text-headline-lg-mobile font-extrabold tracking-tight text-primary md:font-headline-display md:text-headline-lg"
           >
-            <div
-              className="pointer-events-none absolute -bottom-8 -right-8 h-44 w-44 rounded-full bg-secondary-fixed/10 blur-2xl"
-              aria-hidden="true"
-            />
-            <div className="relative z-10 flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary-fixed px-3 py-1 font-label-xs text-label-xs font-extrabold tracking-wide text-on-secondary-fixed shadow-sm">
-                  <MaterialIcon name="auto_awesome" className="text-[15px]" />
-                  RECOMMENDATION
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-black/30 px-2.5 py-1 font-label-xs text-label-xs font-bold text-emerald-200">
-                  Not available
-                </span>
-              </div>
-              <div>
-                <h2
-                  id="recommendation-heading"
-                  className="font-headline-lg-mobile text-headline-lg-mobile font-extrabold leading-tight text-white"
-                >
-                  No recommendation yet
-                </h2>
-                <p className="mt-1.5 font-body-sm text-body-sm leading-snug text-emerald-100/90">
-                  Recommendations require verified market and forecast data. None is shown until
-                  those exist, and none is ever estimated without them.
-                </p>
-              </div>
-              <div className="flex items-center justify-between gap-2 rounded-xl bg-black/25 p-3.5">
-                <div className="flex flex-col">
-                  <span className="font-label-xs text-label-xs font-semibold uppercase text-emerald-200">
-                    Expected net payout
-                  </span>
-                  <span className="font-headline-display-mobile text-headline-display-mobile font-extrabold tracking-tight text-white">
-                    —
-                  </span>
-                  <span className="font-label-xs text-label-xs text-emerald-200/80">
-                    Needs prices, forecasts and costs
-                  </span>
-                </div>
-              </div>
-              <LinkButton to="/compare" variant="secondary" icon="arrow_forward">
-                Open mandi comparison
-              </LinkButton>
-            </div>
-          </section>
-
-          {/* Price trajectory (Stitch chart card) */}
-          <Card aria-labelledby="trajectory-heading" className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex flex-col">
-                <h2
-                  id="trajectory-heading"
-                  className="font-headline-sm text-headline-sm font-extrabold text-on-surface"
-                >
-                  Price trajectory
-                </h2>
-                <span className="font-label-xs text-label-xs text-on-surface-variant">
-                  Historical modal price per quintal (unit assumed) for the selected mandi
-                </span>
-              </div>
-            </div>
-            {activeMarketId ? (
-              <DataState
-                state={{
-                  status: series.status,
-                  data: points,
-                  reason: series.reason,
-                  needs: '',
-                  retry: series.retry,
-                }}
-                skeleton={<Skeleton className="h-40 w-full" />}
-              >
-                {(pts) =>
-                  pts.length === 0 ? (
-                    <EmptyChart />
-                  ) : (
-                    <>
-                      <PriceSeriesChart points={pts} unitLabel="per quintal (unit assumed)" />
-                      <p className="font-label-xs text-label-xs text-on-surface-variant">
-                        Historical modal prices as recorded, last {CHART_DAYS} days of this mandi’s
-                        data ({formatDate(addDays(lastDate, -(CHART_DAYS - 1)))} to{' '}
-                        {formatDate(lastDate)}). No trend, change or forecast is shown.
-                        {series.pagination?.has_more
-                          ? ' Only the first 500 observations are plotted.'
-                          : ''}
-                      </p>
-                    </>
-                  )
-                }
-              </DataState>
-            ) : (
-              <EmptyChart />
-            )}
-          </Card>
-        </div>
-
-        <div className="flex flex-col gap-space-md lg:col-span-5">
-          {/* Top mandi comparison (Stitch card stack) */}
-          <section aria-labelledby="mandis-heading" className="flex flex-col gap-space-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex flex-col">
-                <h2
-                  id="mandis-heading"
-                  className="font-headline-sm text-headline-sm font-extrabold text-on-surface"
-                >
-                  Historical mandi prices
-                </h2>
-                <span className="font-label-xs text-label-xs text-on-surface-variant">
-                  {lastDate && commodity
-                    ? `Only the mandis that reported ${commodity.name} on ${formatDate(lastDate)}, its latest day: not all mandis, and not a ranking`
-                    : 'Only the mandis that reported on the commodity’s latest day: not all mandis, and not a ranking'}
-                </span>
-              </div>
-              <span className="font-label-xs text-label-xs font-bold uppercase tracking-wider text-outline">
-                {lastDate ? formatDate(lastDate) : 'No data'}
-              </span>
-            </div>
-            <DataState
-              state={{
-                status:
-                  catalogue.status === 'error'
-                    ? 'error'
-                    : commodity || catalogue.status !== 'ready'
-                      ? latest.status
-                      : 'unavailable',
-                data: latest.items,
-                reason:
-                  catalogue.status === 'error'
-                    ? catalogue.reason
-                    : latest.status === 'unavailable'
-                      ? 'No commodity with mandi-level observations is available.'
-                      : latest.reason,
-                needs: '',
-                retry: catalogue.status === 'error' ? catalogue.retry : latest.retry,
-              }}
-              icon="storefront"
-              skeleton={
-                <div className="grid gap-space-xs">
-                  <SkeletonCard lines={2} />
-                  <SkeletonCard lines={2} />
-                </div>
-              }
+            Welcome to FASALYTICS
+          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="#quick-compare-heading"
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full bg-primary-container px-space-md font-label-md text-label-md font-bold text-on-primary shadow-sm"
             >
-              {(rows) =>
-                rows.length === 0 ? (
-                  <EmptyState
-                    icon="event_busy"
-                    message="No mandi observations exist for this commodity on its latest day."
-                  />
-                ) : (
-                  <div className="flex flex-col gap-space-xs">
-                    {rows.map((row) => (
-                      <MandiObservationCard key={row.id} row={row} />
-                    ))}
-                    <LoadMore pager={latest} noun="observations" />
-                  </div>
-                )
-              }
-            </DataState>
-            <InfoBanner icon="info">
-              {comparison.reason} Ranking mandis by net realization is not shown.
-            </InfoBanner>
-          </section>
-
-          {/* Allocation teaser (Stitch) */}
-          <section
-            aria-labelledby="allocation-heading"
-            className="flex flex-col gap-3.5 rounded-2xl bg-gradient-to-b from-surface-container-low to-surface-container p-4 shadow-sm"
-          >
-            <div className="flex items-center gap-2">
-              <MaterialIcon name="pie_chart" className="text-[24px] text-primary" />
-              <h2
-                id="allocation-heading"
-                className="font-headline-sm text-headline-sm font-extrabold text-on-surface"
-              >
-                Smart allocation plan
-              </h2>
-            </div>
-            <div className="flex items-center gap-4 rounded-xl bg-surface-container-lowest p-3">
-              <EmptyDonut />
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                No allocation yet. A split across mandis appears here once verified market and
-                forecast data exist.
-              </p>
-            </div>
-            <LinkButton to="/allocate" icon="tune">
-              Open harvest allocation
+              <MaterialIcon name="compare_arrows" className="text-[20px]" />
+              Compare 2 mandis below
+            </a>
+            <LinkButton to="/compare" icon="route" variant="secondary">
+              Open mandi comparison (cost preview)
             </LinkButton>
-          </section>
+          </div>
+        </div>
+        <p className="font-body-sm text-body-sm text-on-surface-variant">
+          Check past daily crop prices across Indian mandis. Historical archive data only — not
+          today’s live market rates, forecasts, or trading recommendations.
+        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-space-xs">
+          <HistoricalBadge>
+            {`Historical snapshot · is_live: ${String(summaryQuery.data?.meta?.is_live ?? false)}`}
+          </HistoricalBadge>
         </div>
       </div>
 
-      <p className="flex items-center justify-center gap-1.5 text-center font-label-xs text-label-xs text-on-surface-variant">
-        <MaterialIcon name="info" className="text-[14px]" />
-        Historical records from imported files: past prices only, not live prices, forecasts or
-        recommendations.
-      </p>
+      <InfoBanner icon="history">
+        Mandi-level daily prices cover {mandiCommodities.length || 5} crops (Potato, Onion, Wheat,
+        Tomato, Rice) in INR/quintal (100 kg; assumed from source documentation).{' '}
+        {stateOnlyCount > 0 ? `${formatCount(stateOnlyCount)} additional crops` : 'Other crops'}{' '}
+        have state-level daily prices with varying units — kept separate on Explore Markets and
+        Commodities.
+      </InfoBanner>
+
+      <Card aria-labelledby="filters-heading" className="flex flex-col gap-space-md">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 id="filters-heading" className="font-headline-sm text-headline-sm font-extrabold">
+              Market and date filters
+            </h2>
+            <p className="font-label-xs text-label-xs text-on-surface-variant">
+              1. Pick a crop · 2. Narrow by state or search a mandi · 3. Adjust dates (up to 366
+              days).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="min-h-[44px] rounded-full bg-surface-container-high px-space-md font-label-md text-label-md font-bold text-on-surface"
+              >
+                Reset filters
+              </button>
+            ) : null}
+            <LinkButton to="/markets" icon="storefront" variant="secondary">
+              Explore markets &amp; state prices
+            </LinkButton>
+            <LinkButton to="/commodities" icon="eco" variant="secondary">
+              Commodity coverage
+            </LinkButton>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 lg:grid-cols-4">
+          <RegistrySelect
+            label="Commodity"
+            placeholder={
+              catalogue.status === 'ready' ? 'Select mandi commodity' : 'Loading commodities…'
+            }
+            unavailable={catalogue.status !== 'ready'}
+            options={commodityOptions}
+            value={commodityId}
+            onChange={(value) => {
+              setSelectedCommodityId(value);
+              setWindowEdit(null);
+            }}
+          />
+          <RegistrySelect
+            label="State"
+            placeholder="All states"
+            unavailable={states.status !== 'ready'}
+            options={stateOptions}
+            value={stateId}
+            onChange={(value) => {
+              setStateId(value);
+              setMarketId('');
+              setCompareMarketId('');
+            }}
+          />
+          <RegistrySelect
+            label="Mandi"
+            placeholder={
+              directory.status === 'ready'
+                ? directory.items.length === 0
+                  ? 'No matching mandis'
+                  : stateId
+                    ? 'All mandis in selected state'
+                    : 'All mandis'
+                : directory.status === 'error'
+                  ? 'Markets could not be loaded'
+                  : 'Loading markets…'
+            }
+            unavailable={directory.status !== 'ready' || directory.items.length === 0}
+            options={marketOptions}
+            value={marketId}
+            onChange={setMarketId}
+          />
+          <RegistrySelect
+            label="District status"
+            placeholder="All mandis (resolved & unresolved)"
+            unavailable={false}
+            options={DISTRICT_STATUS_OPTIONS}
+            value={districtStatus}
+            onChange={(value) => {
+              setDistrictStatus(value);
+              setMarketId('');
+              setCompareMarketId('');
+            }}
+          />
+        </div>
+
+        <SearchField
+          label="Search mandis"
+          placeholder="Search mandi by name (e.g. Azadpur, Lasalgaon)…"
+          value={marketSearch}
+          onChange={(value) => {
+            setMarketSearch(value);
+            setMarketId('');
+            setCompareMarketId('');
+          }}
+          hint="Searches matching mandis across India or within your chosen state (loads 50 at a time)."
+        />
+
+        {directory.status === 'error' ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-error-container p-space-sm font-label-xs text-label-xs text-on-error-container"
+          >
+            <span>Could not load market directory: {directory.reason}</span>
+            <button
+              type="button"
+              onClick={directory.retry}
+              className="min-h-[36px] rounded-lg bg-on-error-container px-space-sm font-bold text-error-container"
+            >
+              Retry markets
+            </button>
+          </div>
+        ) : directory.status === 'ready' ? (
+          <LoadMore pager={directory} noun="mandis" align="start" />
+        ) : null}
+
+        {selectedMarket ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-container-low p-space-sm font-label-xs text-label-xs text-on-surface-variant">
+            <span className="font-bold text-on-surface">{selectedMarket.name}</span>
+            <span>· {selectedMarket.state.name} ·</span>
+            <DistrictLine
+              district={selectedMarket.district}
+              district_status={selectedMarket.district_status}
+              source_district_label={selectedMarket.source_district_label}
+            />
+            <VerificationChip status={selectedMarket.verification_status} />
+            {selectedMarket.district_status === 'unresolved' ? (
+              <Chip icon="location_off" tone="caution">
+                District unresolved
+              </Chip>
+            ) : null}
+          </div>
+        ) : null}
+
+        {win ? (
+          <WindowControls
+            from={win.from}
+            to={win.to}
+            onChange={setWindowEdit}
+            minDate={
+              commodity?.coverage.mandi_daily.first_date ??
+              cov?.granularities.mandi_daily.first_date
+            }
+            maxDate={
+              commodity?.coverage.mandi_daily.last_date ?? cov?.granularities.mandi_daily.last_date
+            }
+            latestDay={latestDayShortcut}
+            onReset={() => setWindowEdit(null)}
+          />
+        ) : null}
+      </Card>
+
+      <section aria-labelledby="kpi-heading" className="flex flex-col gap-space-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-col gap-0.5">
+            <h2 id="kpi-heading" className="font-headline-sm text-headline-sm font-extrabold">
+              Historical summary ({commodity?.name ?? 'Select a commodity'})
+            </h2>
+            <p className="font-label-xs text-label-xs text-on-surface-variant">
+              Scope: {commodity?.name ?? 'No commodity'} · {selectedStateName ?? 'All states'} ·{' '}
+              {districtScopeLabel} · {selectedMarket?.name ?? 'All mandis'}
+            </p>
+            {!marketId ? (
+              <p className="font-label-xs text-label-xs text-on-surface-variant">
+                Showing an average across all matching mandis and varieties — select a State and
+                Mandi above to inspect local rates.
+              </p>
+            ) : null}
+          </div>
+          {win ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-3 py-1 font-label-xs text-label-xs font-bold text-on-surface">
+              Date range: {formatDate(win.from)} – {formatDate(win.to)} (
+              {formatCount(windowCalendarDays)} days)
+            </span>
+          ) : null}
+        </div>
+
+        <DataState
+          state={{
+            status: kpiStatus,
+            data: noMandiCommodities ? { summary: null, series: [] } : summaryQuery.data,
+            reason: kpiReason,
+            needs: '',
+            retry: kpiRetry,
+          }}
+          icon="analytics"
+          skeleton={
+            <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 lg:grid-cols-4">
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={2} />
+            </div>
+          }
+        >
+          {({ summary }) =>
+            !summary ? (
+              <EmptyState
+                icon="inventory_2"
+                message="No commodity with mandi-level observations is available in the historical archive."
+              />
+            ) : (
+              <div className="flex flex-col gap-space-sm">
+                {summary.mixed_units ? (
+                  <InfoBanner icon="warning">
+                    Matching rows span multiple units or unit bases, so numeric price averages and
+                    ranges are omitted rather than silently mixed.
+                  </InfoBanner>
+                ) : null}
+                <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 lg:grid-cols-4">
+                  <Card as="article" className="flex flex-col gap-1.5">
+                    <p className="font-label-xs text-label-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                      Observations &amp; reporting mandis
+                    </p>
+                    <p className="font-metric-lg text-metric-lg font-extrabold text-on-surface">
+                      {formatCount(summary.observation_count)}
+                    </p>
+                    <p className="font-label-xs text-label-xs font-semibold text-on-surface">
+                      Across {formatCount(summary.market_count)}{' '}
+                      {summary.market_count === 1 ? 'reporting mandi' : 'reporting mandis'}
+                    </p>
+                    <p className="font-label-xs text-label-xs text-on-surface-variant">
+                      Total historical daily price rows recorded across all matching varieties and
+                      grades in this date range.
+                    </p>
+                  </Card>
+
+                  <Card as="article" className="flex flex-col gap-1.5">
+                    <p className="font-label-xs text-label-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                      Average modal price
+                    </p>
+                    <p className="font-metric-lg text-metric-lg font-extrabold text-primary">
+                      {summary.mixed_units ? 'Mixed units' : formatRupees(summary.avg_modal_price)}
+                    </p>
+                    <p className="font-label-xs text-label-xs font-semibold text-on-surface">
+                      {describeUnitProvenance(summary)}
+                    </p>
+                    <p className="font-label-xs text-label-xs text-on-surface-variant">
+                      Simple average of each record’s most commonly traded (modal) price (1 quintal
+                      = 100 kg) — not weighted by arrival volume.
+                    </p>
+                  </Card>
+
+                  <Card as="article" className="flex flex-col gap-1.5">
+                    <p className="font-label-xs text-label-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                      Observed min – max
+                    </p>
+                    <p className="font-metric-md text-metric-md font-extrabold text-on-surface">
+                      {summary.mixed_units || summary.observation_count === 0
+                        ? '—'
+                        : `${formatRupees(summary.min_price)} – ${formatRupees(summary.max_price)}`}
+                    </p>
+                    <p className="font-label-xs text-label-xs font-semibold text-on-surface">
+                      {summary.price_unit
+                        ? `${summary.price_currency ?? 'INR'}/${summary.price_unit} (assumed)`
+                        : 'No observations in range'}
+                    </p>
+                    <p className="font-label-xs text-label-xs text-on-surface-variant">
+                      Lowest minimum and highest maximum price reported in the archive window,
+                      including extreme lots.
+                    </p>
+                  </Card>
+
+                  <Card as="article" className="flex flex-col gap-1.5">
+                    <p className="font-label-xs text-label-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                      Latest observed date
+                    </p>
+                    <p className="font-metric-md text-metric-md font-extrabold text-on-surface">
+                      {formatDate(summary.last_observed_date)}
+                    </p>
+                    <p className="font-label-xs text-label-xs font-semibold text-on-surface">
+                      Historical archive date (not live)
+                    </p>
+                    <p className="font-label-xs text-label-xs text-on-surface-variant">
+                      {summary.first_observed_date
+                        ? `First in range: ${formatDate(summary.first_observed_date)} · `
+                        : ''}
+                      Sources:{' '}
+                      {summary.sources.length > 0
+                        ? summary.sources.map((s) => s.code).join(', ')
+                        : 'none'}
+                    </p>
+                  </Card>
+                </div>
+              </div>
+            )
+          }
+        </DataState>
+      </section>
+
+      <Card aria-labelledby="trend-heading" className="flex flex-col gap-space-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="trend-heading" className="font-headline-sm text-headline-sm font-extrabold">
+            Daily modal price trend
+          </h2>
+          <HistoricalBadge>Missing days omitted · not interpolated</HistoricalBadge>
+        </div>
+
+        <DataState
+          state={{
+            status: kpiStatus,
+            data: noMandiCommodities ? { summary: null, series: [] } : summaryQuery.data,
+            reason: kpiReason,
+            needs: '',
+            retry: kpiRetry,
+          }}
+          icon="show_chart"
+          skeleton={<SkeletonCard lines={4} />}
+        >
+          {({ summary, series }) => {
+            if (!summary) {
+              return (
+                <EmptyState
+                  icon="show_chart"
+                  message="No commodity with mandi-level observations is available to chart."
+                />
+              );
+            }
+            if (summary.mixed_units) {
+              return (
+                <EmptyState
+                  icon="warning"
+                  message="Trend chart hidden because matching records span multiple units or unit bases."
+                />
+              );
+            }
+            const points = series
+              .filter((p) => p.avg_modal_price !== null)
+              .map((p) => ({
+                id: p.observed_date,
+                date: p.observed_date,
+                value: p.avg_modal_price,
+              }));
+            if (points.length === 0) {
+              return (
+                <EmptyState
+                  icon="event_busy"
+                  message={`No mandi observations exist for these filters between ${formatDate(win?.from)} and ${formatDate(win?.to)}. Missing dates mean no record was available — never that the price was ₹0.`}
+                />
+              );
+            }
+            return (
+              <div className="flex flex-col gap-2">
+                <PriceSeriesChart
+                  points={points}
+                  unitLabel={`${describeUnitProvenance(summary)} · ${formatCount(points.length)} observed day(s)`}
+                />
+                <p className="font-label-xs text-label-xs text-on-surface-variant">
+                  Observed on {formatCount(points.length)} of {formatCount(windowCalendarDays)}{' '}
+                  calendar days in this historical window. Blank gaps mean no price record is
+                  available for those dates — never that the price was ₹0.
+                </p>
+              </div>
+            );
+          }}
+        </DataState>
+      </Card>
+
+      <Card aria-labelledby="quick-compare-heading" className="flex flex-col gap-space-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2
+              id="quick-compare-heading"
+              className="scroll-mt-24 font-headline-sm text-headline-sm font-extrabold"
+            >
+              Side-by-side historical mandi check
+            </h2>
+            <p className="font-label-xs text-label-xs text-on-surface-variant">
+              Read-only gross archive prices for {commodity?.name ?? 'the selected commodity'} over{' '}
+              {win ? `${formatDate(win.from)} – ${formatDate(win.to)}` : 'the active date range'}.
+              Transport, mandi fees, and spoilage costs are not included.
+            </p>
+          </div>
+          <HistoricalBadge>Same commodity &amp; unit · not net realization</HistoricalBadge>
+        </div>
+
+        <RegistrySelect
+          label="Compare with mandi"
+          placeholder={
+            compareMarketOptions.length > 0
+              ? 'Select a mandi to compare side-by-side'
+              : 'Load or search mandis above to compare'
+          }
+          unavailable={
+            directory.status !== 'ready' || compareMarketOptions.length === 0 || !commodityId
+          }
+          options={compareMarketOptions}
+          value={activeCompareMarketId}
+          onChange={setCompareMarketId}
+        />
+
+        {selectedStateName ? (
+          <p className="font-label-xs text-label-xs text-on-surface-variant">
+            Showing mandis in {selectedStateName}. Clear the State filter above if you want to
+            compare across states.
+          </p>
+        ) : null}
+
+        {!activeCompareMarketId ? (
+          <p className="font-label-xs text-label-xs text-on-surface-variant">
+            {!marketId
+              ? 'Tip: Pick a primary Mandi in Market and date filters above first, then pick a second mandi here for a 1-to-1 comparison. '
+              : ''}
+            Choose a second mandi from the loaded list to compare historical modal average, min–max
+            range, and observation count side-by-side. Transport and spoilage cost estimates remain
+            in the <code>/compare</code> preview.
+          </p>
+        ) : (
+          <DataState
+            state={{
+              status:
+                summaryQuery.status === 'ready' && compareSummaryQuery.status === 'ready'
+                  ? 'ready'
+                  : summaryQuery.status === 'error'
+                    ? 'error'
+                    : compareSummaryQuery.status,
+              data:
+                summaryQuery.data && compareSummaryQuery.data
+                  ? {
+                      primary: summaryQuery.data.summary,
+                      secondary: compareSummaryQuery.data.summary,
+                    }
+                  : null,
+              reason:
+                summaryQuery.status === 'error' ? summaryQuery.reason : compareSummaryQuery.reason,
+              needs: '',
+              retry: () => {
+                summaryQuery.retry?.();
+                compareSummaryQuery.retry?.();
+              },
+            }}
+            icon="compare_arrows"
+            skeleton={<SkeletonCard lines={3} />}
+          >
+            {({ primary, secondary }) => {
+              const compatible = hasCompatibleUnits(primary, secondary);
+              return (
+                <div className="flex flex-col gap-space-sm">
+                  {!compatible ? (
+                    <InfoBanner icon="warning">
+                      Cannot compare numeric prices because units or unit bases differ or are mixed
+                      ({describeUnitProvenance(primary)} vs {describeUnitProvenance(secondary)}).
+                    </InfoBanner>
+                  ) : null}
+                  <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2">
+                    {[
+                      {
+                        label: selectedMarket
+                          ? `Selection: ${selectedMarket.name}`
+                          : `Scope: ${selectedStateName ?? 'All states'} (${districtScopeLabel})`,
+                        market: selectedMarket,
+                        stats: primary,
+                      },
+                      {
+                        label: `Compared mandi: ${compareMarket?.name ?? 'Selected mandi'}`,
+                        market: compareMarket,
+                        stats: secondary,
+                      },
+                    ].map(({ label, market: mkt, stats }) => (
+                      <article
+                        key={label}
+                        className="flex flex-col gap-1.5 rounded-xl bg-surface-container-low p-space-sm"
+                      >
+                        <h3 className="break-words font-label-md text-label-md font-bold text-on-surface">
+                          {label}
+                        </h3>
+                        {mkt ? (
+                          <div className="flex flex-wrap items-center gap-1.5 font-label-xs text-label-xs text-on-surface-variant">
+                            <VerificationChip status={mkt.verification_status} />
+                            <span>
+                              {mkt.state.name} ·{' '}
+                              <DistrictLine
+                                district={mkt.district}
+                                district_status={mkt.district_status}
+                                source_district_label={mkt.source_district_label}
+                              />
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="font-label-xs text-label-xs text-on-surface-variant">
+                            All matching mandis in active filter scope (all market records
+                            unverified)
+                          </p>
+                        )}
+                        <p className="font-metric-md text-metric-md font-extrabold text-primary">
+                          {!compatible || stats.mixed_units
+                            ? 'Not comparable'
+                            : formatRupees(stats.avg_modal_price)}
+                        </p>
+                        <p className="font-label-xs text-label-xs text-on-surface-variant">
+                          Avg modal · {describeUnitProvenance(stats)}
+                        </p>
+                        <p className="font-label-xs text-label-xs text-on-surface-variant">
+                          Min – max:{' '}
+                          {!compatible || stats.mixed_units || stats.observation_count === 0
+                            ? '—'
+                            : `${formatRupees(stats.min_price)} – ${formatRupees(stats.max_price)}`}{' '}
+                          · {formatCount(stats.observation_count)} rows across{' '}
+                          {formatCount(stats.market_count)}{' '}
+                          {stats.market_count === 1 ? 'mandi' : 'mandis'}
+                        </p>
+                        <p className="font-label-xs text-label-xs text-outline">
+                          Latest record: {formatDate(stats.last_observed_date)}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              );
+            }}
+          </DataState>
+        )}
+      </Card>
+
+      <CoverageOverview
+        coverageState={coverage}
+        statesState={states}
+        mandiCommodities={mandiCommodities}
+      />
+
+      <DataQualityPanel
+        coverage={cov}
+        states={states.status === 'ready' ? states.data.items : []}
+      />
+
+      <Card aria-labelledby="observations-heading" className="flex flex-col gap-space-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2
+            id="observations-heading"
+            className="font-headline-sm text-headline-sm font-extrabold"
+          >
+            Observed mandi records
+          </h2>
+          <HistoricalBadge>Mandi-level · provenance preserved</HistoricalBadge>
+        </div>
+        <p className="font-label-xs text-label-xs text-on-surface-variant">
+          Every row displays its market verification status, district resolution status, and unit
+          basis as stored in the historical archive.
+        </p>
+
+        <DataState
+          state={{
+            status:
+              catalogue.status === 'error'
+                ? 'error'
+                : catalogue.status === 'loading'
+                  ? 'loading'
+                  : noMandiCommodities
+                    ? 'ready'
+                    : observations.status,
+            data: noMandiCommodities ? [] : observations.items,
+            reason: catalogue.status === 'error' ? catalogue.reason : observations.reason,
+            needs: '',
+            retry: catalogue.status === 'error' ? catalogue.retry : observations.retry,
+          }}
+          icon="payments"
+          skeleton={
+            <div className="grid gap-space-sm">
+              <SkeletonCard lines={2} />
+              <SkeletonCard lines={2} />
+            </div>
+          }
+        >
+          {(rows) =>
+            rows.length === 0 ? (
+              <EmptyState
+                icon="event_busy"
+                message={`No mandi observations match these filters between ${formatDate(win?.from)} and ${formatDate(win?.to)}. State-level prices are not shown in their place.`}
+              />
+            ) : (
+              <div className="flex flex-col gap-space-sm">
+                {rows.map((row) => (
+                  <MandiObservationCard key={row.id} row={row} />
+                ))}
+                <LoadMore pager={observations} noun="observations" />
+              </div>
+            )
+          }
+        </DataState>
+      </Card>
+
+      <Card aria-labelledby="provenance-heading" className="flex flex-col gap-space-sm">
+        <h2 id="provenance-heading" className="font-headline-sm text-headline-sm font-extrabold">
+          Data boundaries and interpretation
+        </h2>
+        <ul className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 font-body-sm text-body-sm text-on-surface-variant">
+          <li className="rounded-xl bg-surface-container-low p-space-sm">
+            <strong className="text-on-surface">Historical snapshot, not live:</strong> All
+            endpoints return historical archive files (<code>meta.is_live = false</code>). No live
+            mandi feed, forecast, or advisory engine is active.
+          </li>
+          <li className="rounded-xl bg-surface-container-low p-space-sm">
+            <strong className="text-on-surface">District resolution &amp; verification:</strong>{' '}
+            Market records are currently <code>unverified</code>. District-unresolved markets show{' '}
+            <code>District unresolved</code> alongside their raw source label.
+          </li>
+          <li className="rounded-xl bg-surface-container-low p-space-sm">
+            <strong className="text-on-surface">Assumed INR/quintal units:</strong> Mandi records
+            carry <code>assumed_from_documentation</code> because source files omit explicit price
+            units.
+          </li>
+          <li className="rounded-xl bg-surface-container-low p-space-sm">
+            <strong className="text-on-surface">No missing-day fabrication:</strong> Days without
+            archive records stay blank; state-level series are never used as mandi substitutes.
+          </li>
+        </ul>
+      </Card>
     </div>
   );
 }

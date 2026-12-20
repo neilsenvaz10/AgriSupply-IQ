@@ -1,9 +1,9 @@
 /**
  * Application navigation model. Every entry opens a real React page.
  *
- * Several pages are UI previews: their layout is implemented from the Google Stitch designs, but
- * the data service behind them does not exist yet, so they show truthful "unavailable" states.
- * `preview` records that, so the shell can say so instead of implying a working feature.
+ * Dashboard, Explore Markets and Commodities connect to the historical archive APIs; the
+ * remaining feature screens are UI previews whose services do not exist yet, so they show
+ * truthful "unavailable" states (`preview: true`).
  *
  * Paths are generic: no state, mandi or crop names are ever part of a route. Selections
  * (commodity, geography, plan) will live in URL search params when the registries exist.
@@ -27,7 +27,7 @@ export const NAV_ITEMS = [
     icon: 'dashboard',
     path: '/dashboard',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: { order: 1, label: 'Dashboard' },
   },
   {
@@ -36,7 +36,7 @@ export const NAV_ITEMS = [
     icon: 'storefront',
     path: '/markets',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: { order: 2, label: 'Mandis' },
   },
   {
@@ -45,7 +45,7 @@ export const NAV_ITEMS = [
     icon: 'grass',
     path: '/commodities',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: null,
   },
   {

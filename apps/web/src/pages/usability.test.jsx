@@ -362,10 +362,13 @@ describe('Latest-observation discovery (no client-side re-sorting)', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps the dashboard card limited to the mandis that reported on that date', async () => {
-    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
+  it('loads the dashboard mandi selector from /markets rather than /mandi-prices/latest', async () => {
+    const fetchImpl = mockFetch(healthyHandlers());
+    renderApp('/dashboard', { fetchImpl });
     await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
-    expect(screen.getByRole('main').textContent).toMatch(/not all mandis, and not a ranking/);
+    const calls = fetchImpl.mock.calls.map(([u]) => new URL(String(u)).pathname);
+    expect(calls).toContain('/api/v1/markets');
+    expect(calls).not.toContain('/api/v1/mandi-prices/latest');
   });
 });
 
@@ -404,6 +407,8 @@ describe('Data quality and coverage panel', () => {
     expect(text).toMatch(/Latest available observations \(not live\)/);
     expect(text).toMatch(/Mandi-level daily: 2 Jan 2024 to 28 Mar 2024/);
     expect(text).toMatch(/State-level daily: 1 Jan 2022 to 2 Jul 2026/);
+    expect(text).toMatch(/National monthly:/);
+    expect(text).toMatch(/WPI monthly index \(dimensionless\):/);
     expect(text).toMatch(/not a live feed/);
     // geography
     expect(text).toMatch(/All 2 of 2 mandis are unverified/);

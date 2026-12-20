@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { CoverageOverview } from '../components/market/CoverageOverview';
 import { HistoricalBadge, Chip } from '../components/market/historical';
 import { SearchField, Disclosure } from '../components/ui/controls';
 import { SearchableSelect } from '../components/ui/SearchableSelect';
@@ -12,7 +13,7 @@ import {
   UnavailableAction,
 } from '../components/ui/primitives';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { useCommodityCatalogue } from '../services/agri';
+import { useCommodityCatalogue, useCoverage, useStates } from '../services/agri';
 import { TIER_LABEL, coverageTier, formatCount, formatRange } from '../services/agri/format';
 
 /** Capability tiers from PROJECT.md §4.2.1: assigned per series from measurable evidence. */
@@ -85,6 +86,8 @@ function CommodityCard({ commodity }) {
 export function CommoditiesPage() {
   useDocumentTitle('Commodities');
   const catalogue = useCommodityCatalogue();
+  const coverageState = useCoverage();
+  const statesState = useStates();
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');
   const [coverage, setCoverage] = useState('all');
@@ -94,6 +97,10 @@ export function CommoditiesPage() {
   const items = useMemo(
     () => (catalogue.status === 'ready' ? catalogue.data.items : []),
     [catalogue],
+  );
+  const mandiCommodities = useMemo(
+    () => items.filter((c) => c.coverage.mandi_daily.observations > 0),
+    [items],
   );
   const groups = useMemo(
     () => [...new Set(items.map((c) => c.commodity_group).filter(Boolean))].sort(),
@@ -137,6 +144,12 @@ export function CommoditiesPage() {
         title="Explore Commodities"
         subtitle="All-India agricultural commodity directory and observed price coverage."
         badge={<HistoricalBadge />}
+      />
+
+      <CoverageOverview
+        coverageState={coverageState}
+        statesState={statesState}
+        mandiCommodities={mandiCommodities}
       />
 
       <SearchField

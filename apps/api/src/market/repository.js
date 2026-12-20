@@ -400,7 +400,7 @@ function provenance(r) {
  * national data.
  *
  * @param {Client} c
- * @param {{ market_id: string | null, commodity_id: string | null, state_id: string | null, from: string, to: string, limit: number, cursor: string[] | null }} p
+ * @param {{ market_id: string | null, commodity_id: string | null, state_id: string | null, district_status?: string | null, from: string, to: string, limit: number, cursor: string[] | null }} p
  */
 export async function listMandiPrices(c, p) {
   const w = where();
@@ -409,6 +409,8 @@ export async function listMandiPrices(c, p) {
   if (p.market_id) w.add('o.market_id = ?', p.market_id);
   if (p.commodity_id) w.add('o.commodity_id = ?', p.commodity_id);
   if (p.state_id) w.add('m.state_id = ?', p.state_id);
+  if (p.district_status === 'resolved') w.raw('m.district_id IS NOT NULL');
+  else if (p.district_status === 'unresolved') w.raw('m.district_id IS NULL');
   if (p.cursor) {
     w.values.push(p.cursor[0], p.cursor[1]);
     const n = w.values.length;
@@ -436,6 +438,103 @@ export async function listMandiPrices(c, p) {
   );
   const { page, pagination } = paginate(fetched, p.limit, (r) => [r.observed_date, r.id]);
   return { pagination, data: page.map(mandiView) };
+}
+
+/**
+ * Aggregated mandi-level daily summary and daily modal-price series for one commodity and bounded
+ * date window. Missing days are omitted (never interpolated). Refuses to aggregate numeric prices
+ * if matching rows span multiple currencies, units, or unit bases.
+ *
+ * @param {Client} c
+ * @param {{ commodity_id: string, state_id: string | null, market_id: string | null, district_status: string | null, from: string, to: string }} p
+ */
+export async function getMandiPricesSummary(c, p) {
+  const w = where();
+  w.add('o.commodity_id = ?', p.commodity_id);
+  w.add('o.observed_date >= ?::date', p.from);
+  w.add('o.observed_date <= ?::date', p.to);
+  if (p.state_id) w.add('m.state_id = ?', p.state_id);
+  if (p.market_id) w.add('o.market_id = ?', p.market_id);
+  if (p.district_status === 'resolved') w.raw('m.district_id IS NOT NULL');
+  else if (p.district_status === 'unresolved') w.raw('m.district_id IS NULL');
+
+  const unitRows = await rows(
+    c,
+    `SELECT DISTINCT o.price_currency, o.price_unit, o.unit_basis
+       FROM mandi_observations o
+       JOIN markets m ON m.id = o.market_id
+       ${w.sql()}
+        AND num_nonnulls(o.min_price, o.max_price, o.modal_price) > 0`,
+    w.values,
+  );
+  const [agg] = await rows(
+    c,
+    `SELECT count(*)::int AS observation_count,
+            count(DISTINCT o.market_id)::int AS market_count,
+            round(avg(o.modal_price), 2) AS avg_modal_price,
+            min(o.min_price) AS min_price,
+            max(o.max_price) AS max_price,
+            min(o.observed_date)::text AS first_observed_date,
+            max(o.observed_date)::text AS last_observed_date
+       FROM mandi_observations o
+       JOIN markets m ON m.id = o.market_id
+       ${w.sql()}`,
+    w.values,
+  );
+  const sourceRows = await rows(
+    c,
+    `SELECT DISTINCT src.code, src.name
+       FROM mandi_observations o
+       JOIN markets m ON m.id = o.market_id
+       JOIN data_sources src ON src.id = o.source_id
+       ${w.sql()}
+      ORDER BY src.code`,
+    w.values,
+  );
+  const seriesRows = await rows(
+    c,
+    `SELECT o.observed_date::text AS observed_date,
+            round(avg(o.modal_price), 2) AS avg_modal_price,
+            min(o.min_price) AS min_price,
+            max(o.max_price) AS max_price,
+            count(*)::int AS observation_count,
+            count(DISTINCT o.market_id)::int AS market_count
+       FROM mandi_observations o
+       JOIN markets m ON m.id = o.market_id
+       ${w.sql()}
+      GROUP BY o.observed_date
+      ORDER BY o.observed_date ASC`,
+    w.values,
+  );
+
+  const count = agg?.observation_count ?? 0;
+  const mixedUnits = unitRows.length > 1;
+  const singleUnit = unitRows.length === 1 ? unitRows[0] : null;
+
+  return {
+    summary: {
+      observation_count: count,
+      market_count: agg?.market_count ?? 0,
+      avg_modal_price: count === 0 || mixedUnits ? null : num(agg.avg_modal_price),
+      min_price: count === 0 || mixedUnits ? null : num(agg.min_price),
+      max_price: count === 0 || mixedUnits ? null : num(agg.max_price),
+      first_observed_date: count === 0 ? null : agg.first_observed_date,
+      last_observed_date: count === 0 ? null : agg.last_observed_date,
+      price_currency: mixedUnits ? null : (singleUnit?.price_currency ?? null),
+      price_unit: mixedUnits ? null : (singleUnit?.price_unit ?? null),
+      unit_basis: mixedUnits ? 'mixed' : (singleUnit?.unit_basis ?? null),
+      mixed_units: mixedUnits,
+      sources: sourceRows.map((s) => ({ code: s.code, name: s.name })),
+    },
+    series: seriesRows.map((r) => ({
+      observed_date: r.observed_date,
+      avg_modal_price: mixedUnits ? null : num(r.avg_modal_price),
+      min_price: mixedUnits ? null : num(r.min_price),
+      max_price: mixedUnits ? null : num(r.max_price),
+      observation_count: r.observation_count,
+      market_count: r.market_count,
+    })),
+  };
 }
 
 /**

@@ -5,6 +5,8 @@ import {
   Breadcrumbs,
   Card,
   EmptyState,
+  InfoBanner,
+  LinkButton,
   PageHeader,
   PreviewBadge,
   SkeletonCard,
@@ -42,6 +44,17 @@ export function ComparePage() {
         subtitle="Compare mandis by net realization after transport, fees and spoilage."
         badge={<PreviewBadge>UI preview: data unavailable</PreviewBadge>}
       />
+
+      <InfoBanner icon="history">
+        Want to compare two mandis using historical crop prices today? Read-only side-by-side mandi
+        price comparison is working on the Dashboard (gross historical rates without transport or
+        spoilage estimates).
+      </InfoBanner>
+      <div>
+        <LinkButton to="/dashboard#quick-compare-heading" icon="dashboard">
+          Compare historical mandis on Dashboard
+        </LinkButton>
+      </div>
 
       <Card
         aria-labelledby="context-heading"

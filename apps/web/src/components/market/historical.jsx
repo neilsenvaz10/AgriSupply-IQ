@@ -1,3 +1,4 @@
+import { useId, useState } from 'react';
 import { MaterialIcon } from '../ui/MaterialIcon';
 import {
   describeFreshness,
@@ -93,7 +94,7 @@ export function MandiObservationCard({ row }) {
   return (
     <article className="flex flex-col gap-2 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-40">
+        <div className="min-w-0 flex-1 basis-52">
           <h3 className="break-words font-label-md text-label-md font-bold text-on-surface">
             {row.market.name}
           </h3>
@@ -140,12 +141,12 @@ export function MandiObservationCard({ row }) {
 /**
  * "Load more" control for a cursor-paginated list, with the loaded count and a retryable error.
  *
- * @param {{ pager: { items: unknown[], pagination: { has_more: boolean } | null, loadingMore: boolean, moreError: string, loadMore: () => void }, noun: string }} props
+ * @param {{ pager: { items: unknown[], pagination: { has_more: boolean } | null, loadingMore: boolean, moreError: string, loadMore: () => void }, noun: string, align?: 'center' | 'start' }} props
  */
-export function LoadMore({ pager, noun }) {
+export function LoadMore({ pager, noun, align = 'center' }) {
   const more = pager.pagination?.has_more === true;
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className={`flex flex-col gap-1 ${align === 'start' ? 'items-start' : 'items-center'}`}>
       <p className="font-label-xs text-label-xs text-on-surface-variant" aria-live="polite">
         Showing {pager.items.length} {noun}
         {more ? ' so far; more are available' : ': all that match'}
@@ -176,6 +177,7 @@ export function LoadMore({ pager, noun }) {
  * @param {{ points: Array<{ id: string, date: string, value: number }>, unitLabel: string }} props
  */
 export function PriceSeriesChart({ points, unitLabel }) {
+  const [selectedId, setSelectedId] = useState(/** @type {string | null} */ (null));
   if (points.length === 0) return null;
   const sorted = [...points].sort((a, b) => a.date.localeCompare(b.date));
   const t0 = Date.parse(`${sorted[0].date}T00:00:00Z`);
@@ -183,57 +185,100 @@ export function PriceSeriesChart({ points, unitLabel }) {
   const values = sorted.map((p) => p.value);
   const lo = Math.min(...values);
   const hi = Math.max(...values);
+  const mid = (lo + hi) / 2;
   const x = (date) =>
-    t1 === t0 ? 160 : ((Date.parse(`${date}T00:00:00Z`) - t0) / (t1 - t0)) * 320;
-  const y = (v) => (hi === lo ? 60 : 110 - ((v - lo) / (hi - lo)) * 100);
+    t1 === t0 ? 390 : 72 + ((Date.parse(`${date}T00:00:00Z`) - t0) / (t1 - t0)) * 634;
+  const y = (v) => (hi === lo ? 80 : 144 - ((v - lo) / (hi - lo)) * 128);
   const path = sorted
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.date).toFixed(1)} ${y(p.value).toFixed(1)}`)
     .join(' ');
+  const activePoint = sorted.find((p) => p.id === selectedId) ?? null;
+  const ticks = [
+    [16, formatRupees(Math.round(hi))],
+    [80, formatRupees(Math.round(mid))],
+    [144, formatRupees(Math.round(lo))],
+  ];
   return (
-    <figure className="flex flex-col gap-1">
+    <figure className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 font-label-xs text-label-xs text-on-surface-variant">
+        {activePoint ? (
+          <span className="font-bold text-primary">
+            Observed {formatDate(activePoint.date)}: {formatRupees(activePoint.value)}
+          </span>
+        ) : (
+          <span>Hover or tap any dot on the chart to see that day’s exact modal price.</span>
+        )}
+        {activePoint ? (
+          <button
+            type="button"
+            onClick={() => setSelectedId(null)}
+            className="font-semibold text-on-surface-variant underline"
+          >
+            Clear point
+          </button>
+        ) : null}
+      </div>
       <div
-        className="relative h-40 w-full pt-2"
+        className="relative w-full rounded-xl bg-surface-container-low px-2 py-2"
         role="img"
         aria-label={`Historical modal prices, ${sorted.length} observations from ${formatDate(sorted[0].date)} to ${formatDate(sorted[sorted.length - 1].date)}, between ${formatRupees(lo)} and ${formatRupees(hi)} ${unitLabel}`}
       >
-        <svg
-          className="h-full w-full overflow-visible"
-          preserveAspectRatio="none"
-          viewBox="0 0 320 120"
-          aria-hidden="true"
-        >
-          {[20, 60, 100].map((gy) => (
-            <line
-              key={gy}
-              x1="0"
-              x2="320"
-              y1={gy}
-              y2={gy}
-              stroke="#e1e3e1"
-              strokeDasharray="3 3"
-              strokeWidth="1"
-            />
+        <svg className="block h-auto max-h-48 w-full" viewBox="0 0 720 160" aria-hidden="true">
+          {ticks.map(([gy, label]) => (
+            <g key={gy}>
+              <text
+                x="62"
+                y={Number(gy) + 4}
+                textAnchor="end"
+                fill="#5f665f"
+                fontSize="11"
+                fontWeight="600"
+              >
+                {label}
+              </text>
+              <line
+                x1="72"
+                x2="706"
+                y1={gy}
+                y2={gy}
+                stroke="#e1e3e1"
+                strokeDasharray="3 3"
+                strokeWidth="1"
+              />
+            </g>
           ))}
           {sorted.length > 1 ? (
-            <path
-              d={path}
-              fill="none"
-              stroke="#004c22"
-              strokeWidth="2"
-              vectorEffect="non-scaling-stroke"
-            />
+            <path d={path} fill="none" stroke="#004c22" strokeWidth="2.5" />
           ) : null}
-          {sorted.map((p) => (
-            <circle key={p.id} cx={x(p.date)} cy={y(p.value)} r="2.5" fill="#004c22" />
-          ))}
+          {sorted.map((p) => {
+            const active = activePoint?.id === p.id;
+            return (
+              <circle
+                key={p.id}
+                cx={x(p.date)}
+                cy={y(p.value)}
+                r={active ? '5.5' : '3.5'}
+                fill={active ? '#b05600' : '#004c22'}
+                className="cursor-pointer"
+                onMouseEnter={() => setSelectedId(p.id)}
+                onClick={() => setSelectedId(p.id)}
+              >
+                <title>{`${formatDate(p.date)}: ${formatRupees(p.value)}`}</title>
+              </circle>
+            );
+          })}
         </svg>
       </div>
-      <figcaption className="flex justify-between font-label-xs text-label-xs text-on-surface-variant">
-        <span>{formatDate(sorted[0].date)}</span>
-        <span>
+      <figcaption className="flex flex-col gap-1 font-label-xs text-label-xs text-on-surface-variant sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex justify-between gap-2 sm:contents">
+          <span className="whitespace-nowrap">{formatDate(sorted[0].date)}</span>
+          <span className="whitespace-nowrap sm:order-last">
+            {formatDate(sorted[sorted.length - 1].date)}
+          </span>
+        </div>
+        <span className="sm:text-center">
           {formatRupees(lo)} to {formatRupees(hi)} {unitLabel}
         </span>
-        <span>{formatDate(sorted[sorted.length - 1].date)}</span>
       </figcaption>
     </figure>
   );
@@ -312,6 +357,7 @@ export function WindowControls({
   latestDay = null,
   onReset,
 }) {
+  const baseId = useId();
   const tooLong = from && to && spanDays(from, to) > MAX_RANGE_DAYS;
   const reversed = from && to && from > to;
   const latestOnly = Boolean(latestDay && from === latestDay && to === latestDay);
@@ -324,10 +370,13 @@ export function WindowControls({
         ].map(([label, key, value]) => (
           <label
             key={key}
+            htmlFor={`${baseId}-${key}`}
             className="flex flex-col gap-1 font-label-xs text-label-xs font-bold uppercase tracking-wider text-on-surface-variant"
           >
             {label}
             <input
+              id={`${baseId}-${key}`}
+              name={key}
               type="date"
               value={value}
               min={minDate ?? undefined}
@@ -396,7 +445,7 @@ export function LatestObservationCard({ row, referenceDate }) {
   return (
     <article className="flex flex-col gap-2 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-40">
+        <div className="min-w-0 flex-1 basis-52">
           <h3 className="break-words font-label-md text-label-md font-bold text-on-surface">
             {row.market.name}
           </h3>

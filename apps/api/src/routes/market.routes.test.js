@@ -264,6 +264,27 @@ describe('read-only historical market API (synthetic fixtures)', () => {
       ['mandi without any entity filter', '/api/v1/mandi-prices?from=2024-01-01&to=2024-01-31'],
       ['mandi without a window', `/api/v1/mandi-prices?market_id=${GOOD.uuid}`],
       [
+        'mandi with invalid district_status',
+        `/api/v1/mandi-prices?market_id=${GOOD.uuid}&from=2024-01-01&to=2024-01-31&district_status=verified`,
+      ],
+      [
+        'summary without commodity_id',
+        '/api/v1/mandi-prices/summary?from=2024-01-01&to=2024-01-31',
+      ],
+      ['summary without window', `/api/v1/mandi-prices/summary?commodity_id=${GOOD.uuid}`],
+      [
+        'summary with invalid district_status',
+        `/api/v1/mandi-prices/summary?commodity_id=${GOOD.uuid}&from=2024-01-01&to=2024-01-31&district_status=other`,
+      ],
+      [
+        'summary with reversed window',
+        `/api/v1/mandi-prices/summary?commodity_id=${GOOD.uuid}&from=2024-03-01&to=2024-02-01`,
+      ],
+      [
+        'summary with window over 366 days',
+        `/api/v1/mandi-prices/summary?commodity_id=${GOOD.uuid}&from=2023-01-01&to=2024-12-31`,
+      ],
+      [
         'not a real date',
         `/api/v1/mandi-prices?market_id=${GOOD.uuid}&from=2024-02-30&to=2024-03-01`,
       ],
@@ -318,6 +339,8 @@ describe('read-only historical market API (synthetic fixtures)', () => {
       '/api/v1/markets',
       `/api/v1/markets/${GOOD.uuid}`,
       `/api/v1/mandi-prices?market_id=${GOOD.uuid}&from=2024-01-01&to=2024-01-31`,
+      `/api/v1/mandi-prices?commodity_id=${GOOD.uuid}&district_status=resolved&from=2024-01-01&to=2024-01-31`,
+      `/api/v1/mandi-prices/summary?commodity_id=${GOOD.uuid}&from=2024-01-01&to=2024-01-31`,
       `/api/v1/state-prices?state_id=${GOOD.uuid}&from=2024-01-01&to=2024-01-31`,
       '/api/v1/national-prices',
       '/api/v1/wpi/series',
@@ -834,5 +857,214 @@ describe('GET /api/v1/mandi-prices/latest (synthetic fixtures)', () => {
       expect(r.status).toBe(405);
     }
     expect(client.query).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtures)', () => {
+  const C = ID(3);
+  const summaryUrl = `/api/v1/mandi-prices/summary?commodity_id=${C}&from=2024-01-01&to=2024-01-31`;
+
+  /** @param {{ units?: any[], agg?: Record<string, any>, sources?: any[], series?: any[] }} [options] */
+  function summaryPool({
+    units = [
+      { price_currency: 'INR', price_unit: 'quintal', unit_basis: 'assumed_from_documentation' },
+    ],
+    agg = {
+      observation_count: 3,
+      market_count: 2,
+      avg_modal_price: '2300.00',
+      min_price: '2000.0000',
+      max_price: '2600.0000',
+      first_observed_date: '2024-01-02',
+      last_observed_date: '2024-01-05',
+    },
+    sources = [{ code: 'synthetic_mandi', name: 'Synthetic Mandi File' }],
+    series = [
+      {
+        observed_date: '2024-01-02',
+        avg_modal_price: '2200.00',
+        min_price: '2000.0000',
+        max_price: '2400.0000',
+        observation_count: 2,
+        market_count: 2,
+      },
+      {
+        observed_date: '2024-01-05',
+        avg_modal_price: '2500.00',
+        min_price: '2400.0000',
+        max_price: '2600.0000',
+        observation_count: 1,
+        market_count: 1,
+      },
+    ],
+  } = {}) {
+    return fakePool({
+      onQuery: (text) => {
+        if (text.includes('SELECT DISTINCT o.price_currency, o.price_unit, o.unit_basis')) {
+          return { rows: units };
+        }
+        if (text.includes('GROUP BY o.observed_date')) {
+          return { rows: series };
+        }
+        if (text.includes('count(*)::int AS observation_count')) {
+          return { rows: [agg] };
+        }
+        if (text.includes('SELECT DISTINCT src.code, src.name')) {
+          return { rows: sources };
+        }
+        return undefined;
+      },
+    });
+  }
+
+  it('adds district_status IS NOT NULL / IS NULL SQL predicates on GET /api/v1/mandi-prices', async () => {
+    const resolved = fakePool();
+    const res1 = await request(appWith(resolved.pool)).get(
+      `/api/v1/mandi-prices?commodity_id=${C}&from=2024-01-01&to=2024-01-31&district_status=resolved`,
+    );
+    expect(res1.status).toBe(200);
+    const q1 = resolved.statements.find((s) => s.text.includes('FROM mandi_observations o'));
+    expect(q1?.text).toContain('m.district_id IS NOT NULL');
+
+    const unresolved = fakePool();
+    const res2 = await request(appWith(unresolved.pool)).get(
+      `/api/v1/mandi-prices?commodity_id=${C}&from=2024-01-01&to=2024-01-31&district_status=unresolved`,
+    );
+    expect(res2.status).toBe(200);
+    const q2 = unresolved.statements.find((s) => s.text.includes('FROM mandi_observations o'));
+    expect(q2?.text).toContain('m.district_id IS NULL');
+  });
+
+  it('validates the OpenAPI schema for /mandi-prices/summary and binds filters as parameters', async () => {
+    const { pool, statements } = summaryPool();
+    const res = await request(appWith(pool)).get(
+      `${summaryUrl}&state_id=${ID(1)}&market_id=${ID(4)}&district_status=resolved`,
+    );
+    expect(res.status).toBe(200);
+    expect(
+      validate(
+        document.paths['/api/v1/mandi-prices/summary'].get.responses['200'].content[
+          'application/json'
+        ].schema,
+        res.body,
+      ),
+    ).toEqual([]);
+    expect(res.body.meta.is_live).toBe(false);
+    expect(res.body.meta.granularity).toBe('mandi_daily');
+    expect(res.body.data.summary).toMatchObject({
+      observation_count: 3,
+      market_count: 2,
+      avg_modal_price: 2300,
+      min_price: 2000,
+      max_price: 2600,
+      first_observed_date: '2024-01-02',
+      last_observed_date: '2024-01-05',
+      price_currency: 'INR',
+      price_unit: 'quintal',
+      unit_basis: 'assumed_from_documentation',
+      mixed_units: false,
+      sources: [{ code: 'synthetic_mandi', name: 'Synthetic Mandi File' }],
+    });
+    // Preserves only observed days (2024-01-02 and 2024-01-05); missing days are omitted
+    expect(res.body.data.series.map((p) => p.observed_date)).toEqual(['2024-01-02', '2024-01-05']);
+
+    const seriesQuery = statements.find((s) => s.text.includes('GROUP BY o.observed_date'));
+    expect(seriesQuery?.values).toEqual([C, '2024-01-01', '2024-01-31', ID(1), ID(4)]);
+    expect(seriesQuery?.text).toContain('m.district_id IS NOT NULL');
+    expect(seriesQuery?.text).not.toContain(C);
+  });
+
+  it('returns an explicit zero-count empty summary with null aggregates when no rows match', async () => {
+    const { pool } = summaryPool({
+      units: [],
+      agg: {
+        observation_count: 0,
+        market_count: 0,
+        avg_modal_price: null,
+        min_price: null,
+        max_price: null,
+        first_observed_date: null,
+        last_observed_date: null,
+      },
+      sources: [],
+      series: [],
+    });
+    const res = await request(appWith(pool)).get(summaryUrl);
+    expect(res.status).toBe(200);
+    expect(
+      validate(
+        document.paths['/api/v1/mandi-prices/summary'].get.responses['200'].content[
+          'application/json'
+        ].schema,
+        res.body,
+      ),
+    ).toEqual([]);
+    expect(res.body.data.summary).toEqual({
+      observation_count: 0,
+      market_count: 0,
+      avg_modal_price: null,
+      min_price: null,
+      max_price: null,
+      first_observed_date: null,
+      last_observed_date: null,
+      price_currency: null,
+      price_unit: null,
+      unit_basis: null,
+      mixed_units: false,
+      sources: [],
+    });
+    expect(res.body.data.series).toEqual([]);
+    expect(res.body.meta.is_live).toBe(false);
+  });
+
+  it('refuses numeric aggregation when matching rows span multiple units or unit bases', async () => {
+    const { pool } = summaryPool({
+      units: [
+        { price_currency: 'INR', price_unit: 'quintal', unit_basis: 'assumed_from_documentation' },
+        { price_currency: 'INR', price_unit: 'quintal', unit_basis: 'source_stated' },
+      ],
+    });
+    const res = await request(appWith(pool)).get(summaryUrl);
+    expect(res.status).toBe(200);
+    expect(
+      validate(
+        document.paths['/api/v1/mandi-prices/summary'].get.responses['200'].content[
+          'application/json'
+        ].schema,
+        res.body,
+      ),
+    ).toEqual([]);
+    expect(res.body.data.summary).toMatchObject({
+      observation_count: 3,
+      market_count: 2,
+      avg_modal_price: null,
+      min_price: null,
+      max_price: null,
+      price_currency: null,
+      price_unit: null,
+      unit_basis: 'mixed',
+      mixed_units: true,
+    });
+    expect(
+      res.body.data.series.every(
+        (p) => p.avg_modal_price === null && p.min_price === null && p.max_price === null,
+      ),
+    ).toBe(true);
+  });
+
+  it('runs only read-only SELECTs, never queries state/national tables, and rejects non-GET', async () => {
+    const { pool, statements, client } = summaryPool();
+    await request(appWith(pool)).get(summaryUrl);
+    expect(statements[0]?.text).toBe('BEGIN READ ONLY');
+    expect(statements.at(-1)?.text).toBe('ROLLBACK');
+    for (const { text } of statements) {
+      expect(text).not.toMatch(/state_observations|national_monthly_prices|wpi_observations/);
+      expect(text).not.toMatch(/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|GRANT|COPY)\b/i);
+    }
+    for (const method of /** @type {const} */ (['post', 'put', 'patch', 'delete'])) {
+      const r = await request(appWith(pool))[method]('/api/v1/mandi-prices/summary').send({});
+      expect(r.status).toBe(405);
+    }
+    expect(client.query).not.toHaveBeenCalledWith(expect.stringMatching(/INSERT|UPDATE|DELETE/));
   });
 });

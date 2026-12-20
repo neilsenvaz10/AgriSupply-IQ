@@ -56,17 +56,19 @@ export function useCommodityCatalogue() {
 /**
  * The market directory, server-side paginated and filtered.
  *
- * @param {{ stateId?: string, districtId?: string, districtStatus?: string, q?: string }} filters
+ * @param {{ stateId?: string, districtId?: string, districtStatus?: string, q?: string }} [filters]
+ * @param {{ enabled?: boolean, pageSize?: number }} [options]
  */
-export function useMarketDirectory({
-  stateId = '',
-  districtId = '',
-  districtStatus = '',
-  q = '',
-} = {}) {
+export function useMarketDirectory(
+  { stateId = '', districtId = '', districtStatus = '', q = '' } = {},
+  { enabled = true, pageSize = MARKET_PAGE_SIZE } = {},
+) {
   const params = { state_id: stateId, district_id: districtId, district_status: districtStatus, q };
-  return usePagedQuery(JSON.stringify(['markets', params]), (client, cursor, signal) =>
-    historical.markets(client, { ...params, limit: MARKET_PAGE_SIZE, cursor }, signal),
+  return usePagedQuery(
+    JSON.stringify(['markets', params, pageSize]),
+    (client, cursor, signal) =>
+      historical.markets(client, { ...params, limit: pageSize, cursor }, signal),
+    { enabled },
   );
 }
 
@@ -88,23 +90,60 @@ export function useMarketDetail(marketId) {
  * price is never replaced by a state or national value. Disabled until the request is valid
  * (a window of at most 366 days and one of market, commodity or state).
  *
- * @param {{ marketId?: string, commodityId?: string, stateId?: string, from?: string, to?: string }} filters
+ * @param {{ marketId?: string, commodityId?: string, stateId?: string, districtStatus?: string, from?: string, to?: string }} filters
  * @param {{ enabled?: boolean, unavailableReason?: string, pageSize?: number }} [options]
  */
 export function useMandiObservations(
-  { marketId = '', commodityId = '', stateId = '', from = '', to = '' },
+  { marketId = '', commodityId = '', stateId = '', districtStatus = '', from = '', to = '' },
   {
     enabled = true,
     unavailableReason = 'Choose filters first.',
     pageSize = OBSERVATION_PAGE_SIZE,
   } = {},
 ) {
-  const params = { market_id: marketId, commodity_id: commodityId, state_id: stateId, from, to };
+  const params = {
+    market_id: marketId,
+    commodity_id: commodityId,
+    state_id: stateId,
+    district_status: districtStatus,
+    from,
+    to,
+  };
   const ready = enabled && Boolean(from && to && (marketId || commodityId || stateId));
   return usePagedQuery(
     JSON.stringify(['mandi-prices', params, pageSize]),
     (client, cursor, signal) =>
       historical.mandiPrices(client, { ...params, limit: pageSize, cursor }, signal),
+    { enabled: ready, unavailableReason },
+  );
+}
+
+/**
+ * Aggregated historical MANDI price summary and daily modal series for one commodity in a date
+ * window of up to 366 days. Missing days remain absent (never interpolated).
+ *
+ * @param {{ commodityId?: string, stateId?: string, marketId?: string, districtStatus?: string, from?: string, to?: string }} filters
+ * @param {{ enabled?: boolean, unavailableReason?: string }} [options]
+ */
+export function useMandiSummary(
+  { commodityId = '', stateId = '', marketId = '', districtStatus = '', from = '', to = '' },
+  { enabled = true, unavailableReason = 'Choose a commodity and date window first.' } = {},
+) {
+  const params = {
+    commodity_id: commodityId,
+    state_id: stateId,
+    market_id: marketId,
+    district_status: districtStatus,
+    from,
+    to,
+  };
+  const ready = enabled && Boolean(commodityId && from && to);
+  return useApiQuery(
+    JSON.stringify(['mandi-price-summary', params]),
+    async (client, signal) => {
+      const { data, meta } = await historical.mandiPriceSummary(client, params, signal);
+      return { summary: data.summary, series: data.series, meta };
+    },
     { enabled: ready, unavailableReason },
   );
 }

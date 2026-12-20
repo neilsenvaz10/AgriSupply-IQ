@@ -738,6 +738,16 @@
             }
           },
           {
+            "name": "district_status",
+            "in": "query",
+            "required": false,
+            "description": "Filter markets by whether their district identity is resolved or unresolved.",
+            "schema": {
+              "type": "string",
+              "enum": ["resolved", "unresolved"]
+            }
+          },
+          {
             "name": "from",
             "in": "query",
             "required": true,
@@ -1397,6 +1407,116 @@
           },
           "400": {
             "description": "Invalid query parameter (INVALID_PARAMETER), including a missing commodity_id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mandi-prices/summary": {
+      "get": {
+        "tags": ["historical-market"],
+        "summary": "Aggregated mandi-level historical summary and daily modal-price series",
+        "operationId": "getMandiPricesSummary",
+        "description": "Historical snapshot, not a live feed. Aggregates observed mandi_daily rows for one commodity across a bounded date window (at most 366 days). Missing days are omitted and never interpolated, mixed currencies or units are never averaged, and state/national datasets are never mixed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "name": "commodity_id",
+            "in": "query",
+            "required": true,
+            "description": "The commodity (required).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "state_id",
+            "in": "query",
+            "required": false,
+            "description": "Restrict summary to markets in this state.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "market_id",
+            "in": "query",
+            "required": false,
+            "description": "Restrict summary to one market.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "district_status",
+            "in": "query",
+            "required": false,
+            "description": "Restrict summary to markets with resolved or unresolved district identity.",
+            "schema": {
+              "type": "string",
+              "enum": ["resolved", "unresolved"]
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "description": "First day (YYYY-MM-DD).",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "description": "Last day (YYYY-MM-DD). Window may span at most 366 days.",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Historical snapshot data (meta.is_live is false).",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandiPriceSummaryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter (INVALID_PARAMETER).",
             "content": {
               "application/json": {
                 "schema": {
@@ -3469,6 +3589,164 @@
           "meta": {
             "$ref": "#/components/schemas/LatestMandiMeta"
           }
+        }
+      },
+      "MandiPriceSummarySource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "name"],
+        "properties": {
+          "code": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      },
+      "MandiPriceSummaryStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observation_count",
+          "market_count",
+          "avg_modal_price",
+          "min_price",
+          "max_price",
+          "first_observed_date",
+          "last_observed_date",
+          "price_currency",
+          "price_unit",
+          "unit_basis",
+          "mixed_units",
+          "sources"
+        ],
+        "properties": {
+          "observation_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total matching mandi_observations rows across the selected scope and date window."
+          },
+          "market_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Distinct markets with at least one matching observation row in the selected scope and date window."
+          },
+          "avg_modal_price": {
+            "type": ["number", "null"],
+            "description": "Unweighted arithmetic mean of non-null modal_price values; null when empty or mixed_units is true."
+          },
+          "min_price": {
+            "type": ["number", "null"],
+            "description": "Minimum observed min_price in the window; null when empty or mixed_units is true."
+          },
+          "max_price": {
+            "type": ["number", "null"],
+            "description": "Maximum observed max_price in the window; null when empty or mixed_units is true."
+          },
+          "first_observed_date": { "type": ["string", "null"] },
+          "last_observed_date": { "type": ["string", "null"] },
+          "price_currency": { "type": ["string", "null"] },
+          "price_unit": { "type": ["string", "null"] },
+          "unit_basis": { "type": ["string", "null"] },
+          "mixed_units": { "type": "boolean" },
+          "sources": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/MandiPriceSummarySource" }
+          }
+        }
+      },
+      "MandiPriceSummaryPoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "observed_date",
+          "avg_modal_price",
+          "min_price",
+          "max_price",
+          "observation_count",
+          "market_count"
+        ],
+        "properties": {
+          "observed_date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "avg_modal_price": {
+            "type": ["number", "null"],
+            "description": "Unweighted arithmetic mean of non-null modal_price values on that date; null when no modal_price is present or mixed_units is true."
+          },
+          "min_price": { "type": ["number", "null"] },
+          "max_price": { "type": ["number", "null"] },
+          "observation_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total matching observation rows on that date."
+          },
+          "market_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Distinct markets with at least one matching observation row on that date."
+          }
+        }
+      },
+      "MandiPriceSummaryData": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["summary", "series"],
+        "properties": {
+          "summary": { "$ref": "#/components/schemas/MandiPriceSummaryStats" },
+          "series": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/MandiPriceSummaryPoint" }
+          }
+        }
+      },
+      "MandiPriceSummaryMeta": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "data_status",
+          "is_live",
+          "notice",
+          "granularity",
+          "endpoint",
+          "window",
+          "filters",
+          "aggregation_note"
+        ],
+        "properties": {
+          "data_status": { "type": "string", "enum": ["historical_snapshot"] },
+          "is_live": { "type": "boolean", "enum": [false] },
+          "notice": { "type": "string" },
+          "granularity": { "type": "string", "enum": ["mandi_daily"] },
+          "endpoint": { "type": "string", "enum": ["mandi_price_summary"] },
+          "window": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" }
+            }
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["commodity_id", "state_id", "market_id", "district_status"],
+            "properties": {
+              "commodity_id": { "type": "string" },
+              "state_id": { "type": ["string", "null"] },
+              "market_id": { "type": ["string", "null"] },
+              "district_status": { "type": ["string", "null"] }
+            }
+          },
+          "aggregation_note": { "type": "string" },
+          "unit_note": { "type": "string" },
+          "geography_reference": { "type": "object" },
+          "market_verification": { "type": "string" }
+        }
+      },
+      "MandiPriceSummaryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "meta"],
+        "properties": {
+          "data": { "$ref": "#/components/schemas/MandiPriceSummaryData" },
+          "meta": { "$ref": "#/components/schemas/MandiPriceSummaryMeta" }
         }
       }
     }

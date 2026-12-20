@@ -406,6 +406,7 @@ export function healthyHandlers(overrides = {}) {
       body: { data: SOURCES, meta: { ...META, granularity: 'provenance' } },
     }),
     '/api/v1/geography/unresolved': () => ({ body: { data: UNRESOLVED, meta: META } }),
+    '/api/v1/mandi-prices/summary': () => ({ body: summaryBody() }),
     '/api/v1/mandi-prices': () => ({
       body: listBody(
         [
@@ -416,5 +417,55 @@ export function healthyHandlers(overrides = {}) {
       ),
     }),
     ...overrides,
+  };
+}
+
+/**
+ * Builds a synthetic `/api/v1/mandi-prices/summary` response envelope.
+ *
+ * @param {object} [opts]
+ */
+export function summaryBody({
+  summary = {},
+  series = [
+    {
+      observed_date: '2024-03-18',
+      avg_modal_price: 2100,
+      min_price: 1950,
+      max_price: 2250,
+      observation_count: 1,
+      market_count: 1,
+    },
+    {
+      observed_date: '2024-03-28',
+      avg_modal_price: 2350,
+      min_price: 2200,
+      max_price: 2500,
+      observation_count: 1,
+      market_count: 1,
+    },
+  ],
+  meta = { ...META, granularity: 'mandi_daily' },
+} = {}) {
+  return {
+    data: {
+      summary: {
+        observation_count: 2,
+        market_count: 2,
+        avg_modal_price: 2225,
+        min_price: 1950,
+        max_price: 2500,
+        first_observed_date: '2024-03-18',
+        last_observed_date: '2024-03-28',
+        price_currency: 'INR',
+        price_unit: 'quintal',
+        unit_basis: 'assumed_from_documentation',
+        mixed_units: false,
+        sources: [{ code: 'synthetic_source', name: 'Synthetic Historical Archive' }],
+        ...summary,
+      },
+      series,
+    },
+    meta,
   };
 }

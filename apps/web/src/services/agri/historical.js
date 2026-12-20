@@ -120,10 +120,22 @@ const ENDPOINTS = {
       market_id: V.uuid,
       commodity_id: V.uuid,
       state_id: V.uuid,
+      district_status: V.oneOf(['resolved', 'unresolved']),
       from: V.date,
       to: V.date,
       limit: V.limit,
       cursor: V.cursor,
+    },
+  },
+  mandiPriceSummary: {
+    path: '/mandi-prices/summary',
+    params: {
+      commodity_id: V.uuid,
+      state_id: V.uuid,
+      market_id: V.uuid,
+      district_status: V.oneOf(['resolved', 'unresolved']),
+      from: V.date,
+      to: V.date,
     },
   },
   latestMandiPrices: {
@@ -178,7 +190,11 @@ export function buildPath(endpoint, params = {}, path = {}) {
   if (endpoint === 'latestMandiPrices' && !query.get('commodity_id')) {
     throw invalid('A commodity is required for the latest observation of each mandi.');
   }
-  if (endpoint === 'mandiPrices' || endpoint === 'statePrices') {
+  if (
+    endpoint === 'mandiPrices' ||
+    endpoint === 'statePrices' ||
+    endpoint === 'mandiPriceSummary'
+  ) {
     const from = query.get('from');
     const to = query.get('to');
     if (!from || !to) throw invalid('Both "from" and "to" are required for price observations.');
@@ -186,16 +202,22 @@ export function buildPath(endpoint, params = {}, path = {}) {
     if (spanDays(from, to) > MAX_RANGE_DAYS) {
       throw invalid(`The date range may span at most ${MAX_RANGE_DAYS} days.`);
     }
-    const filters =
-      endpoint === 'mandiPrices'
-        ? ['market_id', 'commodity_id', 'state_id']
-        : ['commodity_id', 'state_id'];
-    if (!filters.some((name) => query.get(name))) {
-      throw invalid(
+    if (endpoint === 'mandiPriceSummary') {
+      if (!query.get('commodity_id')) {
+        throw invalid('A commodity is required for the mandi price summary.');
+      }
+    } else {
+      const filters =
         endpoint === 'mandiPrices'
-          ? 'Give a market, a commodity or a state.'
-          : 'Give a state or a commodity.',
-      );
+          ? ['market_id', 'commodity_id', 'state_id']
+          : ['commodity_id', 'state_id'];
+      if (!filters.some((name) => query.get(name))) {
+        throw invalid(
+          endpoint === 'mandiPrices'
+            ? 'Give a market, a commodity or a state.'
+            : 'Give a state or a commodity.',
+        );
+      }
     }
   }
   let base = `${API_PREFIX}${spec.path}`;
@@ -345,6 +367,41 @@ export function checkLatestMeta(meta) {
 }
 
 /**
+ * Validates the shape of the /mandi-prices/summary `data` payload.
+ *
+ * @param {unknown} data
+ */
+export function checkSummaryData(data) {
+  if (typeof data !== 'object' || data === null) {
+    throw new Error('mandi summary payload is not an object');
+  }
+  const d = /** @type {Record<string, any>} */ (data);
+  if (typeof d['summary'] !== 'object' || d['summary'] === null) {
+    throw new Error('mandi summary stats are missing');
+  }
+  const s = d['summary'];
+  for (const field of ['observation_count', 'market_count']) {
+    if (typeof s[field] !== 'number' || !Number.isInteger(s[field]) || s[field] < 0) {
+      throw new Error(`mandi summary.${field} must be a non-negative integer`);
+    }
+  }
+  if (typeof s['mixed_units'] !== 'boolean' || !Array.isArray(s['sources'])) {
+    throw new Error('mandi summary metadata is malformed');
+  }
+  if (!Array.isArray(d['series'])) {
+    throw new Error('mandi summary series is not a list');
+  }
+  for (const point of d['series']) {
+    if (typeof point !== 'object' || point === null || typeof point.observed_date !== 'string') {
+      throw new Error('mandi summary series point is missing observed_date');
+    }
+    if (typeof point.observation_count !== 'number' || typeof point.market_count !== 'number') {
+      throw new Error('mandi summary series point is missing counts');
+    }
+  }
+}
+
+/**
  * @param {import('../api/client').ApiClient} client
  * @param {keyof typeof ENDPOINTS} endpoint
  * @param {Record<string, unknown>} params
@@ -364,6 +421,7 @@ async function request(client, endpoint, params, { list, signal, id }) {
         checkObservationRows(endpoint, envelope.data);
       }
       if (endpoint === 'latestMandiPrices') checkLatestMeta(envelope.meta);
+      if (endpoint === 'mandiPriceSummary') checkSummaryData(envelope.data);
       return envelope;
     },
     signal,
@@ -380,6 +438,8 @@ export const historical = {
   /** @param {import('../api/client').ApiClient} c @param {string} id @param {AbortSignal} [signal] */
   market: (c, id, signal) => request(c, 'marketDetail', {}, { list: false, signal, id }),
   mandiPrices: (c, p = {}, signal) => request(c, 'mandiPrices', p, { list: true, signal }),
+  mandiPriceSummary: (c, p = {}, signal) =>
+    request(c, 'mandiPriceSummary', p, { list: false, signal }),
   statePrices: (c, p = {}, signal) => request(c, 'statePrices', p, { list: true, signal }),
   latestMandiPrices: (c, p = {}, signal) =>
     request(c, 'latestMandiPrices', p, { list: true, signal }),

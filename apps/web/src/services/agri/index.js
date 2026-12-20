@@ -54,6 +54,7 @@ export {
   useLatestMandiObservations,
   useDistricts,
   useMandiObservations,
+  useMandiSummary,
   useMarketDirectory,
   useMarketDetail,
   useSources,

@@ -8,11 +8,13 @@ import {
   latestObservation,
   listBody,
   MARKETS,
+  summaryBody,
 } from '../../test/historicalFixtures';
 import {
   buildPath,
   checkLatestMeta,
   checkObservationRows,
+  checkSummaryData,
   describeError,
   historical,
   parseEnvelope,
@@ -220,6 +222,69 @@ describe('latest observation per mandi', () => {
       historical.latestMandiPrices(
         client(async () => json(body)),
         { commodity_id: id(101) },
+      ),
+    ).rejects.toMatchObject({ kind: 'parse' });
+  });
+});
+
+describe('mandi price summary', () => {
+  it('builds the summary path, requires commodity_id and valid window, and passes optional filters', () => {
+    const path = buildPath('mandiPriceSummary', {
+      commodity_id: id(101),
+      state_id: id(11),
+      market_id: id(201),
+      district_status: 'resolved',
+      from: '2024-01-01',
+      to: '2024-03-31',
+    });
+    const url = new URL(`http://x${path}`);
+    expect(url.pathname).toBe('/api/v1/mandi-prices/summary');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      commodity_id: id(101),
+      state_id: id(11),
+      market_id: id(201),
+      district_status: 'resolved',
+      from: '2024-01-01',
+      to: '2024-03-31',
+    });
+    expect(() => buildPath('mandiPriceSummary', { from: '2024-01-01', to: '2024-01-31' })).toThrow(
+      /commodity is required/,
+    );
+    expect(() =>
+      buildPath('mandiPriceSummary', {
+        commodity_id: id(101),
+        from: '2024-03-02',
+        to: '2024-03-01',
+      }),
+    ).toThrow();
+    expect(() =>
+      buildPath('mandiPriceSummary', {
+        commodity_id: id(101),
+        district_status: 'verified',
+        from: '2024-01-01',
+        to: '2024-01-31',
+      }),
+    ).toThrow();
+  });
+
+  it('accepts district_status on mandiPrices and rejects live or malformed summary responses', async () => {
+    expect(
+      buildPath('mandiPrices', {
+        commodity_id: id(101),
+        district_status: 'unresolved',
+        from: '2024-01-01',
+        to: '2024-01-31',
+      }),
+    ).toContain('district_status=unresolved');
+
+    const valid = summaryBody();
+    expect(() => checkSummaryData(valid.data)).not.toThrow();
+    expect(() => checkSummaryData({ ...valid.data, series: null })).toThrow(/series/);
+
+    await expect(
+      historical.mandiPriceSummary(
+        client(async () => json({ ...valid, meta: { ...META, is_live: true } })),
+        { commodity_id: id(101), from: '2024-01-01', to: '2024-03-31' },
       ),
     ).rejects.toMatchObject({ kind: 'parse' });
   });

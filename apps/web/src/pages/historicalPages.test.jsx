@@ -13,6 +13,7 @@ import {
   market,
   mockFetch,
   observation,
+  summaryBody,
 } from '../test/historicalFixtures';
 import { must, up } from '../test/must';
 import { renderApp } from '../test/renderApp';
@@ -41,43 +42,205 @@ function choose(select, value) {
 }
 
 describe('Dashboard (historical mandi prices)', () => {
-  it('shows a loading state, then requests the latest observation day of the default commodity', async () => {
+  it('shows a loading state, loads markets from /markets, and requests summary + observations for the 90-day window', async () => {
     const fetchImpl = mockFetch(healthyHandlers());
     renderApp('/dashboard', { fetchImpl });
     expect(await screen.findAllByRole('status', { name: 'Loading' })).not.toHaveLength(0);
     await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
 
-    const latest = callsTo(fetchImpl, '/api/v1/mandi-prices')[0];
-    expect(latest.searchParams.get('commodity_id')).toBe(MANDI_ALPHA);
-    // The commodity's own latest day (from the catalogue's coverage), both ends of the window.
-    expect(latest.searchParams.get('from')).toBe('2024-03-28');
-    expect(latest.searchParams.get('to')).toBe('2024-03-28');
-    expect(latest.searchParams.get('limit')).toBe('100');
+    const summaryCall = callsTo(fetchImpl, '/api/v1/mandi-prices/summary')[0];
+    expect(summaryCall.searchParams.get('commodity_id')).toBe(MANDI_ALPHA);
+    expect(summaryCall.searchParams.get('from')).toBe('2023-12-30');
+    expect(summaryCall.searchParams.get('to')).toBe('2024-03-28');
+
+    const pricesCall = callsTo(fetchImpl, '/api/v1/mandi-prices')[0];
+    expect(pricesCall.searchParams.get('commodity_id')).toBe(MANDI_ALPHA);
+    expect(pricesCall.searchParams.get('limit')).toBe('25');
+
+    const marketDirectoryCalls = callsTo(fetchImpl, '/api/v1/markets');
+    expect(marketDirectoryCalls.length).toBeGreaterThanOrEqual(1);
+    expect(marketDirectoryCalls[0].searchParams.get('limit')).toBe('50');
+    expect(callsTo(fetchImpl, '/api/v1/mandi-prices/latest')).toHaveLength(0);
   });
 
-  it('says the latest-day card lists only the mandis that reported on that date, not all mandis and not a ranking', async () => {
-    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
-    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
-    const section = up(screen.getByRole('heading', { name: 'Historical mandi prices' }), 'section');
-    expect(section.textContent).toMatch(
-      /Only the mandis that reported Testcrop Alpha on 28 Mar 2024, its latest day: not all mandis, and not a ranking/,
+  it('loads mandis beyond page 1 via cursor pagination, allows selecting page-2 mandis, and supports server search', async () => {
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/markets': (url) => {
+          if (url.searchParams.get('q') === 'rampur') {
+            return { body: listBody([market(204, 'Rampur Mandi')], { limit: 50 }) };
+          }
+          if (url.searchParams.get('cursor') === 'page-2-cursor') {
+            return { body: listBody([market(203, 'Synthetic Mandi C')], { limit: 50 }) };
+          }
+          return {
+            body: listBody(MARKETS, { limit: 50, hasMore: true, next: 'page-2-cursor' }),
+          };
+        },
+      }),
     );
-    expect(section.textContent).toMatch(/28 Mar 2024/);
-    expect(section.textContent).not.toMatch(/\btop\b|\bbest\b|\branked\b(?! by net)/i);
-    expect(section.textContent).toMatch(/Ranking mandis by net realization is not shown/);
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
+    const mandiSelect = selectLabelled('Mandi');
+    expect([...mandiSelect.options].map((o) => o.value)).toEqual(['', id(201), id(202)]);
+    expect(screen.getByText(/showing 2 mandis so far; more are available/i)).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: /load more mandis/i }));
+    await waitFor(() =>
+      expect([...mandiSelect.options].map((o) => o.value)).toEqual(['', id(201), id(202), id(203)]),
+    );
+    expect(
+      callsTo(fetchImpl, '/api/v1/markets').some(
+        (u) => u.searchParams.get('cursor') === 'page-2-cursor',
+      ),
+    ).toBe(true);
+
+    choose(mandiSelect, id(203));
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+          (u) => u.searchParams.get('market_id') === id(203),
+        ),
+      ).toBe(true),
+    );
+    expect(
+      callsTo(fetchImpl, '/api/v1/mandi-prices').some(
+        (u) => u.searchParams.get('market_id') === id(203),
+      ),
+    ).toBe(true);
+    expect(screen.getByText(/scope: .*synthetic mandi c/i)).toBeVisible();
+
+    fireEvent.change(screen.getByRole('searchbox', { name: /search mandis/i }), {
+      target: { value: ' rampur ' },
+    });
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/markets').some((u) => u.searchParams.get('q') === 'rampur'),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect([...mandiSelect.options].map((o) => o.value)).toEqual(['', id(204)]),
+    );
   });
 
-  it('only offers commodities that have mandi-level observations, and says which is shown', async () => {
+  it('shows a retry control when the market directory fails without blocking commodity summary', async () => {
+    let failMarkets = true;
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/markets': () =>
+          failMarkets
+            ? { status: 500, body: { error: { code: 'INTERNAL_ERROR' } } }
+            : { body: listBody(MARKETS, { limit: 50 }) },
+      }),
+    );
+    renderApp('/dashboard', { fetchImpl });
+    expect(await screen.findByText(/could not load market directory/i)).toBeVisible();
+    expect(selectLabelled('Mandi')).toBeDisabled();
+    failMarkets = false;
+    fireEvent.click(screen.getByRole('button', { name: /retry markets/i }));
+    await waitFor(() => expect(selectLabelled('Mandi')).toBeEnabled());
+    expect([...selectLabelled('Mandi').options].map((o) => o.value)).toEqual([
+      '',
+      id(201),
+      id(202),
+    ]);
+  });
+
+  it('offers only mandi commodities in Commodity selector, renders historical KPIs and daily chart without fabricating missing days', async () => {
     renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
     await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
     const select = selectLabelled('Commodity');
     expect([...select.options].map((o) => o.textContent)).toEqual([
-      'Select a commodity',
-      'Testcrop Alpha',
+      'Select mandi commodity',
+      'Testcrop Alpha (120 rows)',
     ]);
+
+    const main = screen.getByRole('main');
+    expect(main.textContent).toMatch(/Historical snapshot · is_live: false/);
+    expect(main.textContent).toMatch(/₹2,225/);
+    expect(main.textContent).toMatch(
+      /INR\/quintal \(assumed from documentation, not independently confirmed\)/,
+    );
+    expect(main.textContent).toMatch(/₹1,950 – ₹2,500/);
+    expect(main.textContent).toMatch(/Sources: synthetic_source/);
+    expect(main.textContent).toMatch(/Missing days omitted · not interpolated/);
+    expect(main.textContent).not.toMatch(/[+-]\s?\d+(\.\d+)?\s?%/);
+
+    const chart = await screen.findByRole('img', {
+      name: /historical modal prices, 2 observations/i,
+    });
+    expect(chart).toHaveAccessibleName(/between ₹2,100 and ₹2,350/);
+  });
+
+  it('filters by State, District status, and Mandi from /markets, and passes filters to summary and observations', async () => {
+    const fetchImpl = mockFetch(healthyHandlers());
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
+    choose(selectLabelled('State'), id(11));
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/markets').some(
+          (u) => u.searchParams.get('state_id') === id(11),
+        ),
+      ).toBe(true),
+    );
+
+    choose(selectLabelled('District status'), 'unresolved');
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+          (u) =>
+            u.searchParams.get('state_id') === id(11) &&
+            u.searchParams.get('district_status') === 'unresolved',
+        ),
+      ).toBe(true),
+    );
     expect(
-      screen.getByText(/showing the commodity with the most mandi observations/i),
-    ).toBeVisible();
+      callsTo(fetchImpl, '/api/v1/mandi-prices').some(
+        (u) =>
+          u.searchParams.get('state_id') === id(11) &&
+          u.searchParams.get('district_status') === 'unresolved',
+      ),
+    ).toBe(true);
+
+    choose(selectLabelled('Mandi'), id(202));
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+          (u) => u.searchParams.get('market_id') === id(202),
+        ),
+      ).toBe(true),
+    );
+    expect(screen.getAllByText(/district unresolved/i).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('updates summary and observations on valid date-window edits and blocks invalid >366-day windows locally', async () => {
+    const fetchImpl = mockFetch(healthyHandlers());
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
+    const fromInput = screen.getByLabelText(/^From$/i);
+    const toInput = screen.getByLabelText(/^To$/i);
+    fireEvent.change(fromInput, { target: { value: '2024-03-01' } });
+    fireEvent.change(toInput, { target: { value: '2024-03-28' } });
+
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+          (u) =>
+            u.searchParams.get('from') === '2024-03-01' &&
+            u.searchParams.get('to') === '2024-03-28',
+        ),
+      ).toBe(true),
+    );
+
+    const beforeCount = callsTo(fetchImpl, '/api/v1/mandi-prices/summary').length;
+    fireEvent.change(fromInput, { target: { value: '2022-01-01' } });
+    expect((await screen.findAllByText(/select a valid date window/i))[0]).toBeVisible();
+    expect(callsTo(fetchImpl, '/api/v1/mandi-prices/summary')).toHaveLength(beforeCount);
   });
 
   it('shows actual names, modal price with its original unit, date, source and historical labels', async () => {
@@ -89,74 +252,16 @@ describe('Dashboard (historical mandi prices)', () => {
     expect(card.textContent).toMatch(/Min ₹1,900 · Max ₹2,100/);
     expect(card.textContent).toMatch(/Source: synthetic_source/);
     expect(card.textContent).toMatch(/historical record, not a live price/);
-    const main = screen.getByRole('main');
-    expect(main.textContent).toMatch(/not a live feed/);
-    expect(main.textContent).toMatch(/Historical data to 28 Mar 2024/);
-    expect(main.textContent).toMatch(/Historical records from imported files/);
   });
 
-  it('shows no change, trend, ranking or forecast figures, and keeps the recommendation unavailable', async () => {
-    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
-    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
-    const text = screen.getByRole('main').textContent;
-    expect(text).not.toMatch(/[+-]\s?\d+(\.\d+)?\s?%/);
-    expect(text).not.toMatch(/\btrending\b|\bup \d|\bdown \d|\bforecast(ed)? price\b/i);
-    expect(text).toMatch(/No recommendation yet/);
-    expect(text).toMatch(/Not available/);
-    expect(text).toMatch(/Mandi comparison requires verified market prices and cost inputs/);
-    expect(text).toMatch(/Ranking mandis by net realization is not shown/);
-  });
-
-  it('lists only mandis that reported on that day and plots a chosen mandi from its own observations', async () => {
-    const fetchImpl = mockFetch(
-      healthyHandlers({
-        '/api/v1/mandi-prices': (url) =>
-          url.searchParams.get('market_id')
-            ? {
-                body: listBody(
-                  [
-                    observation(401, MARKETS[0], {
-                      observed_date: '2024-02-01',
-                      modal_price: 1800,
-                    }),
-                    observation(402, MARKETS[0], {
-                      observed_date: '2024-03-28',
-                      modal_price: 2000,
-                    }),
-                  ],
-                  { limit: 500 },
-                ),
-              }
-            : { body: listBody([observation(301, MARKETS[0]), observation(302, MARKETS[1])]) },
-      }),
-    );
-    renderApp('/dashboard', { fetchImpl });
-    await screen.findByText('Synthetic Mandi B', { selector: 'h3' });
-    const market = selectLabelled('Market or mandi');
-    expect([...market.options].map((o) => o.textContent)).toEqual([
-      'Select a market',
-      'Synthetic Mandi A',
-      'Synthetic Mandi B',
-    ]);
-    choose(market, id(201));
-    const chart = await screen.findByRole('img', {
-      name: /historical modal prices, 2 observations/i,
-    });
-    expect(chart).toHaveAccessibleName(/between ₹1,800 and ₹2,000/);
-    const series = must(
-      callsTo(fetchImpl, '/api/v1/mandi-prices').find((u) => u.searchParams.get('market_id')),
-    );
-    expect(series.searchParams.get('market_id')).toBe(id(201));
-    expect(series.searchParams.get('commodity_id')).toBe(MANDI_ALPHA);
-    expect(series.searchParams.get('to')).toBe('2024-03-28');
-    expect(series.searchParams.get('from')).toBe('2023-12-30'); // 90 days ending 2024-03-28
-    expect(screen.getByText(/no trend, change or forecast is shown/i)).toBeVisible();
-  });
-
-  it('shows an error state with a working retry when the prices cannot be loaded', async () => {
+  it('shows an error state with a working retry when the summary or prices cannot be loaded', async () => {
     let fail = true;
     const fetchImpl = mockFetch(
       healthyHandlers({
+        '/api/v1/mandi-prices/summary': () =>
+          fail
+            ? { status: 500, body: { error: { code: 'INTERNAL_ERROR' } } }
+            : { body: summaryBody() },
         '/api/v1/mandi-prices': () =>
           fail
             ? { status: 500, body: { error: { code: 'INTERNAL_ERROR' } } }
@@ -164,22 +269,84 @@ describe('Dashboard (historical mandi prices)', () => {
       }),
     );
     renderApp('/dashboard', { fetchImpl });
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/could not load this data/i);
-    expect(alert).toHaveTextContent(/problem while reading the historical data/i);
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts[0]).toHaveTextContent(/could not load this data/i);
+    expect(alerts[0]).toHaveTextContent(/problem while reading the historical data/i);
     expect(screen.queryByText('Synthetic Mandi A', { selector: 'h3' })).not.toBeInTheDocument();
     fail = false;
-    fireEvent.click(within(alert).getByRole('button', { name: /try again/i }));
+    for (const alert of alerts) {
+      const btn = within(alert).queryByRole('button', { name: /try again/i });
+      if (btn) fireEvent.click(btn);
+    }
     expect(await screen.findByText('Synthetic Mandi A', { selector: 'h3' })).toBeVisible();
   });
 
-  it('shows an explicit empty state when the commodity has no observation on its latest day', async () => {
+  it('shows explicit empty states when the window has no summary or observation rows', async () => {
     const fetchImpl = mockFetch(
-      healthyHandlers({ '/api/v1/mandi-prices': () => ({ body: listBody([]) }) }),
+      healthyHandlers({
+        '/api/v1/mandi-prices/summary': () => ({
+          body: summaryBody({
+            summary: {
+              observation_count: 0,
+              market_count: 0,
+              avg_modal_price: null,
+              min_price: null,
+              max_price: null,
+              first_observed_date: null,
+              last_observed_date: null,
+              price_currency: null,
+              price_unit: null,
+              unit_basis: null,
+              mixed_units: false,
+              sources: [],
+            },
+            series: [],
+          }),
+        }),
+        '/api/v1/mandi-prices': () => ({ body: listBody([]) }),
+      }),
     );
     renderApp('/dashboard', { fetchImpl });
     expect(
-      await screen.findByText(/no mandi observations exist for this commodity on its latest day/i),
+      await screen.findByText(/no mandi observations exist for these filters between/i),
+    ).toBeVisible();
+    expect(
+      await screen.findByText(/no mandi observations match these filters between/i),
+    ).toBeVisible();
+  });
+
+  it('refuses numeric KPI aggregation and trend chart when summary reports mixed_units', async () => {
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/mandi-prices/summary': () => ({
+          body: summaryBody({
+            summary: {
+              avg_modal_price: null,
+              min_price: null,
+              max_price: null,
+              price_currency: null,
+              price_unit: null,
+              unit_basis: 'mixed',
+              mixed_units: true,
+            },
+            series: [
+              {
+                observed_date: '2024-03-18',
+                avg_modal_price: null,
+                min_price: null,
+                max_price: null,
+                observation_count: 1,
+                market_count: 1,
+              },
+            ],
+          }),
+        }),
+      }),
+    );
+    renderApp('/dashboard', { fetchImpl });
+    expect((await screen.findAllByText(/multiple units or unit bases/i))[0]).toBeVisible();
+    expect(
+      await screen.findByText(/trend chart hidden because matching records span multiple units/i),
     ).toBeVisible();
   });
 
@@ -193,11 +360,13 @@ describe('Dashboard (historical mandi prices)', () => {
     );
     renderApp('/dashboard', { fetchImpl });
     expect(
-      await screen.findByText(/no commodity with mandi-level observations is available/i),
+      await screen.findByText(
+        /no commodity with mandi-level observations is available in the historical archive/i,
+      ),
     ).toBeVisible();
-    expect(screen.getByRole('img', { name: /select a mandi to plot/i })).toBeInTheDocument();
     expect(callsTo(fetchImpl, '/api/v1/mandi-prices')).toHaveLength(0);
-    expect(screen.getByRole('heading', { name: 'Price trajectory' })).toBeVisible();
+    expect(callsTo(fetchImpl, '/api/v1/mandi-prices/summary')).toHaveLength(0);
+    expect(screen.getByRole('heading', { name: 'Daily modal price trend' })).toBeVisible();
   });
 
   it('flags a provisional state mapping and shows differing source labels', async () => {
@@ -250,6 +419,102 @@ describe('Dashboard (historical mandi prices)', () => {
     const card = up(await screen.findByText('Synthetic Mandi A', { selector: 'h3' }), 'article');
     expect(card.textContent).toMatch(/modal price per bundle/);
     expect(card.textContent).not.toMatch(/unit assumed/);
+  });
+
+  it('explains KPI metrics, prominent latest date, selected range, and non-zero missing-day semantics', async () => {
+    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+    const main = screen.getByRole('main');
+    expect(main.textContent).toMatch(/Date range: 30 Dec 2023 – 28 Mar 2024 \(90 days\)/);
+    expect(main.textContent).toMatch(/most commonly traded \(modal\) price/i);
+    expect(main.textContent).toMatch(/Lowest minimum and highest maximum price reported/i);
+    expect(main.textContent).toMatch(/Latest observed date/);
+    expect(main.textContent).toMatch(/Historical archive date \(not live\)/);
+    expect(main.textContent).toMatch(/never that the price was ₹0/);
+  });
+
+  it('compares two mandis read-only over the same commodity and date window, and refuses incompatible units', async () => {
+    let mismatchCompare = false;
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/mandi-prices/summary': (url) => {
+          if (url.searchParams.get('market_id') === id(202)) {
+            return {
+              body: summaryBody({
+                summary: mismatchCompare
+                  ? { avg_modal_price: 45, price_unit: 'bundle', unit_basis: 'source_stated' }
+                  : {
+                      observation_count: 4,
+                      market_count: 1,
+                      avg_modal_price: 2650,
+                      min_price: 2400,
+                      max_price: 2900,
+                    },
+              }),
+            };
+          }
+          return { body: summaryBody() };
+        },
+      }),
+    );
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
+    choose(selectLabelled('Compare with mandi'), id(202));
+    expect(await screen.findByText(/Compared mandi: Synthetic Mandi B/i)).toBeVisible();
+    expect(screen.getByText('₹2,650')).toBeVisible();
+    expect(
+      callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+        (u) =>
+          u.searchParams.get('market_id') === id(202) &&
+          u.searchParams.get('commodity_id') === MANDI_ALPHA &&
+          u.searchParams.get('from') === '2023-12-30' &&
+          u.searchParams.get('to') === '2024-03-28',
+      ),
+    ).toBe(true);
+
+    mismatchCompare = true;
+    choose(selectLabelled('Compare with mandi'), '');
+    choose(selectLabelled('Compare with mandi'), id(202));
+    // Re-selecting triggers fresh summary check only on parameter change; switch State then pick mismatching unit
+    choose(selectLabelled('State'), id(11));
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/markets').some(
+          (u) => u.searchParams.get('state_id') === id(11),
+        ),
+      ).toBe(true),
+    );
+    choose(selectLabelled('Compare with mandi'), id(202));
+    expect(await screen.findByText(/cannot compare numeric prices/i)).toBeVisible();
+    expect(screen.getAllByText('Not comparable')).toHaveLength(2);
+  });
+
+  it('displays available historical dataset coverage, state/mandi counts, limitations, and keeps /sources lazy', async () => {
+    const fetchImpl = mockFetch(healthyHandlers());
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
+    const coverageCard = up(
+      screen.getByRole('heading', { name: /available agricultural market data & coverage/i }),
+      'section',
+    );
+    expect(coverageCard.textContent).toMatch(/120 rows/);
+    expect(coverageCard.textContent).toMatch(/2 Jan 2024 to 28 Mar 2024/);
+    expect(coverageCard.textContent).toMatch(/900 rows/);
+    expect(coverageCard.textContent).toMatch(/1 Jan 2022 to 2 Jul 2026/);
+    expect(coverageCard.textContent).toMatch(/National & WPI series/i);
+    expect(coverageCard.textContent).toMatch(/2 states & UTs/);
+    expect(coverageCard.textContent).toMatch(/All 2 mandis are unverified/);
+    expect(coverageCard.textContent).toMatch(
+      /1 mandis \(5 observations\) have unresolved districts/,
+    );
+    expect(coverageCard.textContent).toMatch(/What you can explore now:/);
+    expect(coverageCard.textContent).toMatch(/Not yet available:/);
+
+    expect(callsTo(fetchImpl, '/api/v1/sources')).toHaveLength(0);
+    expect(callsTo(fetchImpl, '/api/v1/geography/unresolved')).toHaveLength(0);
+    expect(screen.getByText('Data quality and coverage')).toBeInTheDocument();
   });
 });
 
@@ -654,6 +919,21 @@ describe('Commodities (real catalogue, coverage tiers)', () => {
     expect(text).toMatch(/No tier has been assigned yet/);
     expect(text).toMatch(/nothing about forecasting eligibility/);
   });
+
+  it('shows dataset coverage summary and mandi vs state separation on the Commodities page', async () => {
+    renderApp('/commodities', { fetchImpl: mockFetch(healthyHandlers()) });
+    await screen.findByText('Testcrop Alpha', { selector: 'h3' });
+    const overview = up(
+      await screen.findByRole('heading', {
+        name: /available agricultural market data & coverage/i,
+      }),
+      'section',
+    );
+    expect(overview.textContent).toMatch(/1 commodities \(Testcrop Alpha\)/);
+    expect(overview.textContent).toMatch(/2 of 3 commodities across 2 states\/UTs/);
+    expect(overview.textContent).toMatch(/All 2 mandis are unverified/);
+    expect(overview.textContent).toMatch(/Not yet available:/);
+  });
 });
 
 describe('historical data integrity across the integrated pages', () => {
@@ -735,5 +1015,66 @@ describe('responsive navigation regression on the integrated pages', () => {
     const grid = must(document.querySelector('.lg\\:grid-cols-12'));
     expect(grid.querySelector('.lg\\:col-span-5')).not.toBeNull();
     expect(grid.querySelector('.lg\\:col-span-7')).not.toBeNull();
+  });
+});
+
+describe('first-time user experience clarity (Milestone 10.5)', () => {
+  it('removes Preview pills from live historical pages while keeping Preview on unimplemented screens', async () => {
+    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+    const rail = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(rail).getByRole('link', { name: 'Dashboard' }).textContent).not.toMatch(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: 'Explore Markets' }).textContent).not.toMatch(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: 'Commodities' }).textContent).not.toMatch(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: /Price Forecasting/i }).textContent).toMatch(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: /Compare Mandis/i }).textContent).toMatch(
+      /Preview/,
+    );
+  });
+
+  it('offers Reset filters and a direct jump link to side-by-side comparison on Dashboard', async () => {
+    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+    expect(screen.getByRole('link', { name: /compare 2 mandis below/i })).toHaveAttribute(
+      'href',
+      '#quick-compare-heading',
+    );
+    expect(screen.queryByRole('button', { name: /reset filters/i })).not.toBeInTheDocument();
+
+    choose(selectLabelled('State'), id(11));
+    const reset = await screen.findByRole('button', { name: /reset filters/i });
+    fireEvent.click(reset);
+    expect(selectLabelled('State').value).toBe('');
+    expect(screen.queryByRole('button', { name: /reset filters/i })).not.toBeInTheDocument();
+  });
+
+  it('renders Y-axis rupee labels and lets users inspect exact daily modal prices on the chart', async () => {
+    renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+    const chartFigure = must(
+      screen.getByRole('img', { name: /historical modal prices/i }).closest('figure'),
+    );
+    expect(chartFigure.textContent).toMatch(/₹2,350/);
+    expect(chartFigure.textContent).toMatch(/₹2,100/);
+    const points = chartFigure.querySelectorAll('circle');
+    expect(points.length).toBe(2);
+    fireEvent.click(points[0]);
+    expect(within(chartFigure).getByText(/Observed 18 Mar 2024: ₹2,100/i)).toBeVisible();
+  });
+
+  it('points /compare preview users directly to the working Dashboard comparison', async () => {
+    renderApp('/compare');
+    const link = await screen.findByRole('link', {
+      name: /compare historical mandis on dashboard/i,
+    });
+    expect(link).toHaveAttribute('href', '/dashboard#quick-compare-heading');
   });
 });

@@ -58,8 +58,19 @@ export function DataQualityPanel({ coverage, states }) {
                 </li>
                 <li>
                   National monthly: {formatMonth(g.national_monthly.first_month)} to{' '}
-                  {formatMonth(g.national_monthly.last_month)}
+                  {formatMonth(g.national_monthly.last_month)} (
+                  {formatCount(g.national_monthly.observations)} observations,{' '}
+                  {g.national_monthly.commodities} commodities)
                 </li>
+                {g.wpi_monthly_index ? (
+                  <li>
+                    WPI monthly index (dimensionless):{' '}
+                    {formatMonth(g.wpi_monthly_index.first_month)} to{' '}
+                    {formatMonth(g.wpi_monthly_index.last_month)} (
+                    {formatCount(g.wpi_monthly_index.observations)} observations,{' '}
+                    {g.wpi_monthly_index.series} series)
+                  </li>
+                ) : null}
               </ul>
               <p>
                 These are the newest records in the imported files, not a live feed. A date being

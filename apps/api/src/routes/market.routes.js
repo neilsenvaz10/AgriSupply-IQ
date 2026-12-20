@@ -179,6 +179,7 @@ export function createMarketRouter(pool, options = {}) {
       market_id: rule.uuid(),
       commodity_id: rule.uuid(),
       state_id: rule.uuid(),
+      district_status: rule.oneOf(['resolved', 'unresolved']),
       from: { ...rule.date(), required: true },
       to: { ...rule.date(), required: true },
       limit: limitRule(),
@@ -196,6 +197,35 @@ export function createMarketRouter(pool, options = {}) {
         window: { from: p['from'], to: p['to'] },
         separation:
           'Mandi-level rows only. Missing mandi prices are never filled from state or national data, and this dataset has no arrivals.',
+      }),
+    });
+  });
+
+  get('/mandi-prices/summary', async (req, res) => {
+    const p = parseQuery(req.query, {
+      commodity_id: { ...rule.uuid(), required: true },
+      state_id: rule.uuid(),
+      market_id: rule.uuid(),
+      district_status: rule.oneOf(['resolved', 'unresolved']),
+      from: { ...rule.date(), required: true },
+      to: { ...rule.date(), required: true },
+    });
+    requireWindow(p['from'], p['to']);
+    const data = await readOnly(pool, (c) => repo.getMandiPricesSummary(c, /** @type {any} */ (p)));
+    res.json({
+      data,
+      meta: meta(GRANULARITY.MANDI, {
+        ...geographyMeta,
+        endpoint: 'mandi_price_summary',
+        window: { from: p['from'], to: p['to'] },
+        filters: {
+          commodity_id: p['commodity_id'],
+          state_id: p['state_id'] ?? null,
+          market_id: p['market_id'] ?? null,
+          district_status: p['district_status'] ?? null,
+        },
+        aggregation_note:
+          'Aggregates over observed mandi_daily rows only (unweighted arithmetic mean across matching rows per day and across the window). Missing days are omitted, never interpolated, and state/national series are never mixed.',
       }),
     });
   });
