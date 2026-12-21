@@ -813,10 +813,10 @@ export async function sourcesOverview(c) {
   );
   const ranges = await rows(
     c,
-    `SELECT s.code, 'mandi_daily' AS granularity, count(*)::int AS n, min(observed_date)::text AS first, max(observed_date)::text AS last FROM mandi_observations o JOIN data_sources s ON s.id = o.source_id GROUP BY 1
-     UNION ALL SELECT s.code, 'state_daily', count(*)::int, min(observed_date)::text, max(observed_date)::text FROM state_observations o JOIN data_sources s ON s.id = o.source_id GROUP BY 1
-     UNION ALL SELECT s.code, 'national_monthly', count(*)::int, min(period_month)::text, max(period_month)::text FROM national_monthly_prices o JOIN data_sources s ON s.id = o.source_id GROUP BY 1
-     UNION ALL SELECT s.code, 'wpi_monthly_index', count(*)::int, min(period_month)::text, max(period_month)::text FROM wpi_observations o JOIN data_sources s ON s.id = o.source_id GROUP BY 1`,
+    `SELECT source_id, 'mandi_daily' AS granularity, count(*)::int AS n, min(observed_date)::text AS first, max(observed_date)::text AS last FROM mandi_observations GROUP BY source_id
+     UNION ALL SELECT source_id, 'state_daily', count(*)::int, min(observed_date)::text, max(observed_date)::text FROM state_observations GROUP BY source_id
+     UNION ALL SELECT source_id, 'national_monthly', count(*)::int, min(period_month)::text, max(period_month)::text FROM national_monthly_prices GROUP BY source_id
+     UNION ALL SELECT source_id, 'wpi_monthly_index', count(*)::int, min(period_month)::text, max(period_month)::text FROM wpi_observations GROUP BY source_id`,
   );
   const done = (/** @type {any} */ r) =>
     r.status === 'succeeded' || r.status === 'succeeded_with_rejections';
@@ -830,7 +830,7 @@ export async function sourcesOverview(c) {
       : [];
     const sum = (/** @type {string} */ f) => chain.reduce((a, r) => a + Number(r[f]), 0);
     const last = [...srcRuns].reverse().find(done);
-    const range = ranges.find((x) => x.code === s.code);
+    const range = ranges.find((x) => x.source_id === s.id);
     return {
       code: s.code,
       name: s.name,

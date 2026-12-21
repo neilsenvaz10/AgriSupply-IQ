@@ -1068,3 +1068,264 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
     expect(client.query).not.toHaveBeenCalledWith(expect.stringMatching(/INSERT|UPDATE|DELETE/));
   });
 });
+
+describe('GET /api/v1/sources provenance, timeout, and aggregate query behaviour', () => {
+  const S1 = ID(701);
+  const S2 = ID(702);
+  const F1 = ID(711);
+
+  it('temporarily raises client query_timeout alongside statement_timeout, handles multiple runs and empty sources, and satisfies OpenAPI', async () => {
+    /** @type {number[]} */
+    const seenQueryTimeouts = [];
+    const { pool, client } = fakePool({
+      onQuery(text) {
+        if (text.includes('FROM ingestion_runs') || text.includes('FROM mandi_observations')) {
+          seenQueryTimeouts.push(/** @type {any} */ (client).connectionParameters.query_timeout);
+        }
+        if (text.includes('FROM data_sources ORDER BY code')) {
+          return {
+            rows: [
+              {
+                id: S1,
+                code: 'synthetic_mandi_src',
+                name: 'Synthetic Mandi Source',
+                source_type: 'historical_file',
+                publisher: null,
+                description: 'Synthetic source with multiple runs',
+              },
+              {
+                id: S2,
+                code: 'synthetic_empty_src',
+                name: 'Synthetic Empty Source',
+                source_type: 'government_api',
+                publisher: 'MoAFW',
+                description: 'No files or observations loaded yet',
+              },
+            ],
+          };
+        }
+        if (text.includes('FROM source_files')) {
+          return {
+            rows: [
+              {
+                id: F1,
+                source_id: S1,
+                file_name: 'synthetic.csv',
+                file_sha256: 'a'.repeat(64),
+                size_bytes: '2048',
+                registered_at: '2026-10-19T17:13:00.000Z',
+              },
+            ],
+          };
+        }
+        if (text.includes('FROM ingestion_runs')) {
+          return {
+            rows: [
+              {
+                id: ID(801),
+                source_id: S1,
+                source_file_id: F1,
+                status: 'failed',
+                importer_name: 'fasalytics-historical-importer',
+                importer_version: '2.2.1',
+                started_at: '2026-10-19T17:10:00.000Z',
+                finished_at: '2026-10-19T17:11:00.000Z',
+                rows_read: '50',
+                rows_loaded: '40',
+                rows_exact_duplicate: '0',
+                rows_conflicting: '0',
+                rows_rejected: '1',
+              },
+              {
+                id: ID(802),
+                source_id: S1,
+                source_file_id: F1,
+                status: 'succeeded_with_rejections',
+                importer_name: 'fasalytics-historical-importer',
+                importer_version: '2.2.1',
+                started_at: '2026-10-19T17:12:00.000Z',
+                finished_at: '2026-10-19T17:14:00.000Z',
+                rows_read: '60',
+                rows_loaded: '55',
+                rows_exact_duplicate: '2',
+                rows_conflicting: '1',
+                rows_rejected: '2',
+              },
+              {
+                id: ID(803),
+                source_id: S1,
+                source_file_id: F1,
+                status: 'succeeded',
+                importer_name: 'fasalytics-historical-importer',
+                importer_version: '2.2.1',
+                started_at: '2026-10-19T17:19:00.000Z',
+                finished_at: '2026-10-19T17:20:00.000Z',
+                rows_read: '110',
+                rows_loaded: '0',
+                rows_exact_duplicate: '95',
+                rows_conflicting: '0',
+                rows_rejected: '0',
+              },
+            ],
+          };
+        }
+        if (text.includes('FROM source_assumptions')) {
+          return {
+            rows: [
+              {
+                source_id: S1,
+                assumption_code: 'price_unit_inr_per_quintal',
+                statement: 'INR per quintal assumed.',
+                evidence_reference: 'docs/data-sources/DATASET_COVERAGE.md',
+              },
+            ],
+          };
+        }
+        if (text.includes('FROM mandi_observations GROUP BY source_id')) {
+          return {
+            rows: [
+              {
+                source_id: S1,
+                granularity: 'mandi_daily',
+                n: 95,
+                first: '2024-01-01',
+                last: '2024-03-31',
+              },
+            ],
+          };
+        }
+        return undefined;
+      },
+    });
+    /** @type {any} */ (client).connectionParameters = { query_timeout: 5000 };
+
+    const res = await request(appWith(pool)).get('/api/v1/sources');
+    expect(res.status).toBe(200);
+    // Client-side query_timeout was raised to 20000 inside readOnly and restored to 5000 afterward.
+    expect(seenQueryTimeouts).toEqual([20000, 20000]);
+    expect(/** @type {any} */ (client).connectionParameters.query_timeout).toBe(5000);
+
+    const schema =
+      document.paths['/api/v1/sources'].get.responses['200'].content['application/json'].schema;
+    expect(validate(schema, res.body)).toEqual([]);
+
+    const byCode = Object.fromEntries(res.body.data.map((/** @type {any} */ s) => [s.code, s]));
+    expect(byCode.synthetic_mandi_src).toMatchObject({
+      granularity: 'mandi_daily',
+      runs_total: 3,
+      last_completed_run_at: '2026-10-19T17:20:00.000Z',
+      initial_load: {
+        importer_version: '2.2.1',
+        rows_read: 110,
+        accepted: 95,
+        exact_duplicates: 2,
+        conflicts: 1,
+        quarantined: 3,
+      },
+      observations: { count: 95, first_date: '2024-01-01', last_date: '2024-03-31' },
+    });
+    expect(byCode.synthetic_empty_src).toMatchObject({
+      granularity: null,
+      files: [],
+      initial_load: null,
+      runs_total: 0,
+      last_completed_run_at: null,
+      observations: null,
+      assumptions: [],
+    });
+  });
+
+  it('returns an empty list cleanly when no data_sources exist', async () => {
+    const { pool } = fakePool({ onQuery: () => ({ rows: [] }) });
+    const res = await request(appWith(pool)).get('/api/v1/sources');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual([]);
+  });
+
+  it('maps client Query read timeout and PostgreSQL 57014 to 503 DEPENDENCY_TIMEOUT without leaking secrets', async () => {
+    for (const err of [
+      new Error('Query read timeout postgresql://user:secret_pw@db:5432/fasalytics'),
+      Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }),
+    ]) {
+      const { pool, client } = fakePool({
+        onQuery(text) {
+          if (text.includes('FROM data_sources')) throw err;
+          return undefined;
+        },
+      });
+      /** @type {any} */ (client).connectionParameters = { query_timeout: 5000 };
+      const res = await request(appWith(pool)).get('/api/v1/sources');
+      expect(res.status).toBe(503);
+      expect(res.body.error.code).toBe('DEPENDENCY_TIMEOUT');
+      expect(JSON.stringify(res.body)).not.toMatch(/secret_pw|postgresql:\/\//);
+      expect(/** @type {any} */ (client).connectionParameters.query_timeout).toBe(5000);
+    }
+  });
+
+  it('restores query_timeout and issues ROLLBACK if SET LOCAL statement_timeout fails, and isolates concurrent clients', async () => {
+    const failing = fakePool({
+      onQuery(text) {
+        if (text.startsWith('SET LOCAL statement_timeout')) {
+          throw Object.assign(new Error('set failed'), { code: '57014' });
+        }
+        return undefined;
+      },
+    });
+    /** @type {any} */ (failing.client).connectionParameters = { query_timeout: 5000 };
+    const failedRes = await request(appWith(failing.pool)).get('/api/v1/sources');
+    expect(failedRes.status).toBe(503);
+    expect(failing.statements.map((s) => s.text)).toContain('ROLLBACK');
+    expect(/** @type {any} */ (failing.client).connectionParameters.query_timeout).toBe(5000);
+    expect(failing.client.release).toHaveBeenCalledTimes(1);
+
+    // Concurrent /sources (20s timeout) and /states (default 5s timeout) use independent client instances.
+    /** @type {Array<{ query_timeout: number }>} */
+    const clients = [];
+    /** @type {number[]} */
+    const statesTimeouts = [];
+    /** @type {number[]} */
+    const sourcesTimeouts = [];
+    /** @type {(() => void) | undefined} */
+    let releaseSources;
+    const sourcesGate = new Promise((r) => {
+      releaseSources = () => r(undefined);
+    });
+    const concurrentPool = {
+      connect: vi.fn(async () => {
+        const connectionParameters = { query_timeout: 5000 };
+        clients.push(connectionParameters);
+        const c = {
+          connectionParameters,
+          query: vi.fn(async (/** @type {string} */ text) => {
+            if (text.includes('FROM states s')) {
+              statesTimeouts.push(connectionParameters.query_timeout);
+              return { rows: FIXTURES['FROM states s']() };
+            }
+            if (text.includes('FROM data_sources')) {
+              sourcesTimeouts.push(connectionParameters.query_timeout);
+              await sourcesGate;
+              return { rows: [] };
+            }
+            return { rows: [] };
+          }),
+          release: vi.fn(),
+        };
+        return c;
+      }),
+      end: vi.fn(),
+      on: vi.fn(),
+    };
+    const app = appWith(concurrentPool);
+    const pSources = request(app)
+      .get('/api/v1/sources')
+      .then((r) => r);
+    await vi.waitFor(() => expect(sourcesTimeouts).toEqual([20000]));
+    const statesRes = await request(app).get('/api/v1/states');
+    expect(statesRes.status).toBe(200);
+    expect(statesTimeouts).toEqual([5000]);
+    releaseSources?.();
+    const sourcesRes = await pSources;
+    expect(sourcesRes.status).toBe(200);
+    expect(clients.every((c) => c.query_timeout === 5000)).toBe(true);
+  });
+});

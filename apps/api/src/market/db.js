@@ -52,13 +52,27 @@ export async function readOnly(pool, work, options = {}) {
   let client;
   try {
     client = await pool.connect();
+    const connParams = /** @type {{ query_timeout?: number } | undefined} */ (
+      /** @type {any} */ (client).connectionParameters
+    );
+    const rawTimeout = options.timeoutMs;
+    const customTimeout =
+      typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout >= 1
+        ? Math.trunc(rawTimeout)
+        : 0;
+    const hasCustomTimeout = customTimeout > 0;
+    const prevQueryTimeout = connParams?.query_timeout;
     await client.query('BEGIN READ ONLY');
-    if (options.timeoutMs) {
-      await client.query(`SET LOCAL statement_timeout = ${Math.trunc(options.timeoutMs)}`);
-    }
     try {
+      if (hasCustomTimeout) {
+        await client.query(`SET LOCAL statement_timeout = ${customTimeout}`);
+        if (connParams) connParams.query_timeout = customTimeout;
+      }
       return await work(client);
     } finally {
+      if (hasCustomTimeout && connParams) {
+        connParams.query_timeout = prevQueryTimeout;
+      }
       await client.query('ROLLBACK').catch(() => undefined);
     }
   } catch (error) {
