@@ -133,3 +133,23 @@ describe('parseOrigin / expandLoopbackOrigins', () => {
     expect(expandLoopbackOrigins(['https://app.example.org'])).toEqual(['https://app.example.org']);
   });
 });
+
+describe('FIREBASE_PROJECT_ID (Milestone 13.1)', () => {
+  it('is optional: without it sign-in is simply not configured', () => {
+    expect(loadConfig({}).firebaseProjectId).toBeNull();
+    expect(loadConfig({ FIREBASE_PROJECT_ID: '  ' }).firebaseProjectId).toBeNull();
+  });
+  it('accepts a Firebase project id', () => {
+    expect(loadConfig({ FIREBASE_PROJECT_ID: 'fasalytics-prod-1' }).firebaseProjectId).toBe(
+      'fasalytics-prod-1',
+    );
+  });
+  it.each(['Has Spaces', 'UPPER-case', 'ab', '-leading', 'trailing-', 'x'.repeat(31), 'a_b_c_d_e'])(
+    'rejects "%s" naming the variable but not the value',
+    (value) => {
+      const issues = issuesFor({ FIREBASE_PROJECT_ID: value });
+      expect(issues.some((i) => i.startsWith('FIREBASE_PROJECT_ID'))).toBe(true);
+      expect(issues.join(' ')).not.toContain(value);
+    },
+  );
+});

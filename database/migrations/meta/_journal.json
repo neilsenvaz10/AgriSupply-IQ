@@ -64,6 +64,13 @@
       "when": 1797526578589,
       "tag": "0008_mapping_set_activation_separation",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798008999519,
+      "tag": "0009_farmer_profiles",
+      "breakpoints": true
     }
   ]
 }

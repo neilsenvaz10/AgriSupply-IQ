@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FASALYTICS Express API (operational and historical market endpoints)",
-    "version": "0.3.0",
-    "description": "Operational endpoints (/health, /health/dependencies, /ready) and the read-only HISTORICAL market endpoints under /api/v1 (Milestone 2.3A). All /api/v1 data endpoints are GET-only and return historical snapshot data: every response carries meta.is_live = false. Four granularities are kept strictly separate: mandi-daily, state-daily, national-monthly and the national monthly WPI index. No forecasts, live data or write operations exist. Contract tests compare live responses with this document."
+    "version": "0.4.0",
+    "description": "Operational endpoints (/health, /health/dependencies, /ready) and the read-only HISTORICAL market endpoints under /api/v1 (Milestone 2.3A). All /api/v1 data endpoints are GET-only and return historical snapshot data: every response carries meta.is_live = false. Four granularities are kept strictly separate: mandi-daily, state-daily, national-monthly and the national monthly WPI index. No forecasts, live data or write operations exist. Contract tests compare live responses with this document. Milestone 13.1 adds the personal endpoints GET and PUT /api/v1/me, the only authenticated routes and the only database writes of the API; every other endpoint stays public and GET-only."
   },
   "servers": [
     {
@@ -22,6 +22,10 @@
     {
       "name": "forecasts",
       "description": "Historical-cutoff mandi price forecasts powered by the internal intelligence service (Milestone 12.2)."
+    },
+    {
+      "name": "profile",
+      "description": "The signed-in farmer's saved preferences (Milestone 13.1). Requires a Firebase ID token."
     }
   ],
   "paths": {
@@ -1651,6 +1655,168 @@
           }
         }
       }
+    },
+    "/api/v1/me": {
+      "get": {
+        "tags": ["profile"],
+        "operationId": "getMyProfile",
+        "summary": "The signed-in farmer's saved preferences",
+        "security": [
+          {
+            "FirebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The saved preferences, or an empty profile if none were saved.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FarmerProfileResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid Firebase ID token (UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Sign-in is not configured or Firebase is unreachable (AUTH_UNAVAILABLE), or the database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": ["profile"],
+        "operationId": "putMyProfile",
+        "summary": "Save the signed-in farmer's preferences (replaces them)",
+        "security": [
+          {
+            "FirebaseIdToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FarmerProfileInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The profile as saved.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FarmerProfileResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid body or inconsistent place selection (INVALID_PARAMETER, INVALID_JSON).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json (UNSUPPORTED_MEDIA_TYPE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid Firebase ID token (UNAUTHENTICATED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Sign-in is not configured or Firebase is unreachable (AUTH_UNAVAILABLE), or the database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1896,6 +2062,9 @@
                   "REQUEST_TIMEOUT",
                   "DEPENDENCY_TIMEOUT",
                   "DEPENDENCY_UNREACHABLE",
+                  "UNAUTHENTICATED",
+                  "AUTH_UNAVAILABLE",
+                  "UNSUPPORTED_MEDIA_TYPE",
                   "INTERNAL_ERROR"
                 ]
               },
@@ -4250,6 +4419,183 @@
           "data": { "$ref": "#/components/schemas/MandiForecastData" },
           "meta": { "$ref": "#/components/schemas/MandiForecastMeta" }
         }
+      },
+      "FarmerProfile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "district",
+          "market",
+          "commodities",
+          "updated_at"
+        ],
+        "description": "The farmer's saved preferences. Contains no uid, phone number or token. A farmer who has saved nothing gets nulls, an empty list and updated_at null.",
+        "properties": {
+          "state": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "district": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "market": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "name"],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commodities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            },
+            "maxItems": 20
+          },
+          "updated_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      },
+      "FarmerProfileResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "meta"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FarmerProfile"
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["notice"],
+            "properties": {
+              "notice": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "FarmerProfileInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state_id", "district_id", "market_id", "commodity_ids"],
+        "description": "Replaces the whole profile. Every field is required: send null or [] to clear it. Unknown fields (including any uid) are rejected. A district must belong to the state, a mandi to the state and (when its district is known) to the district.",
+        "properties": {
+          "state_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "district_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "market_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "commodity_ids": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "FirebaseIdToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Firebase ID token (phone sign-in)",
+        "description": "A Firebase ID token obtained by phone OTP sign-in, verified by the API with the Firebase project's public keys. The farmer's identity is the uid inside the verified token; no request field can name one."
       }
     }
   }

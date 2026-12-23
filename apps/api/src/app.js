@@ -18,6 +18,8 @@ import { silentLogger } from './utils/logger.js';
  *   the dependency probes.
  * @property {import('./database/pool.js').PoolLike} [pool] The application connection pool used
  *   by the PostgreSQL health probe. `createApp` never creates a pool itself.
+ * @property {import('./auth/firebaseVerifier.js').TokenVerifier} [verifyToken] Verifies a Firebase ID
+ *   token for the personal `/api/v1/me` routes. Absent means sign-in is not configured (503 there).
  */
 
 /**
@@ -55,6 +57,7 @@ export function createApp(config, deps = {}) {
     createV1Router(deps.pool, {
       config,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      ...(deps.verifyToken ? { verifyToken: deps.verifyToken } : {}),
     }),
   );
   app.use(notFound);

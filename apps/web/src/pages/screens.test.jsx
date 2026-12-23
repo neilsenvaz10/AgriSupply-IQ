@@ -150,7 +150,7 @@ describe('no fabricated agricultural values', () => {
   );
 
   it('offers no selectable commodity, state or market options (the registry is not loaded)', async () => {
-    for (const path of ['/compare', '/allocate', '/simulate', '/profile']) {
+    for (const path of ['/compare', '/allocate', '/simulate']) {
       const { unmount } = renderApp(path);
       await screen.findByRole('main');
       for (const select of screen.getAllByRole('combobox')) {
@@ -159,6 +159,12 @@ describe('no fabricated agricultural values', () => {
       }
       unmount();
     }
+    // Milestone 13.1: the profile's selects exist only for a signed-in farmer (see profilePage.test.jsx); an
+    // anonymous visitor, or a build without sign-in, sees no registry control at all.
+    const { unmount } = renderApp('/profile');
+    await screen.findByRole('main');
+    expect(screen.queryAllByRole('combobox')).toHaveLength(0);
+    unmount();
   });
 
   it('makes no API request at all from the pages that have no backend yet', async () => {

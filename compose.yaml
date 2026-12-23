@@ -101,6 +101,8 @@ services:
       # deliberately not passed to this container; migrations are run explicitly, not at startup.
       DATABASE_URL: postgresql://${DB_APP_USER:?set DB_APP_USER in database/.env}:${DB_APP_PASSWORD:?set DB_APP_PASSWORD in database/.env}@db:5432/${POSTGRES_DB:?set POSTGRES_DB in database/.env}
       ML_SERVICE_TIMEOUT_MS: "5000"
+      # Public Firebase project id (no secret). Empty = personal endpoints answer 503; public ones are unaffected.
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
@@ -133,6 +135,11 @@ services:
       NODE_ENV: development
       # Read by the BROWSER, so it is the host URL of the API, not http://api:4000.
       VITE_API_BASE_URL: ${WEB_API_BASE_URL:-http://localhost:4000}
+      # Public Firebase web-app identifiers (not secrets). Empty = sign-in not available; public pages are unaffected.
+      VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+      VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+      VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+      VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
       WEB_USE_POLLING: "true"
     ports:
       - "127.0.0.1:${WEB_HOST_PORT:-5173}:5173"

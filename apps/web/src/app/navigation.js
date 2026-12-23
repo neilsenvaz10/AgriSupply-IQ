@@ -99,7 +99,7 @@ export const NAV_ITEMS = [
     icon: 'person',
     path: '/profile',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: { order: 5, label: 'Profile' },
   },
   {

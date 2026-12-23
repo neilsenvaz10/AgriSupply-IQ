@@ -20,6 +20,7 @@ export function testConfig(overrides = {}) {
     },
     mlServiceUrl: null,
     mlServiceTimeoutMs: 1000,
+    firebaseProjectId: null,
     requestTimeoutMs: 15000,
     bodyLimit: '100kb',
     logLevel: 'silent',

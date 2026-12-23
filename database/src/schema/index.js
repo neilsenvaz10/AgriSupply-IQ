@@ -34,3 +34,4 @@ export {
 } from './observations.js';
 export { geoReferenceSet, adminUnitVersion } from './geography.js';
 export { mappingSet, identityDecision, identityReviewEvent } from './identity.js';
+export { farmerProfile, farmerProfileCommodity } from './farmers.js';

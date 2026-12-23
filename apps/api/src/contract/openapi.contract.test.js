@@ -53,11 +53,14 @@ const appWith = (pool, extra = {}) =>
   );
 
 describe('docs/api/express.openapi.json', () => {
-  it('documents the operational endpoints and only GET historical endpoints under /api/v1', () => {
+  it('documents the operational endpoints, GET-only public endpoints and the personal /me routes', () => {
     const paths = Object.keys(document.paths);
     expect(paths).toEqual(expect.arrayContaining(['/health', '/health/dependencies', '/ready']));
     for (const path of paths.filter((p) => p.startsWith('/api/v1/'))) {
-      expect(Object.keys(document.paths[path])).toEqual(['get']);
+      // Milestone 13.1: /api/v1/me is the one authenticated, writable resource; everything else is public GET.
+      expect(Object.keys(document.paths[path])).toEqual(
+        path === '/api/v1/me' ? ['get', 'put'] : ['get'],
+      );
     }
     expect(paths.filter((p) => !p.startsWith('/api/v1/')).sort()).toEqual([
       '/health',

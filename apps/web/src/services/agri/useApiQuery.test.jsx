@@ -4,7 +4,7 @@ import { ApiError } from '../api/errors';
 import { ApiClientContext } from '../api/context';
 import { useApiQuery, usePagedQuery } from './useApiQuery';
 
-const fakeClient = { baseUrl: 'http://api.test', timeoutMs: 1000, get: vi.fn() };
+const fakeClient = { baseUrl: 'http://api.test', timeoutMs: 1000, get: vi.fn(), put: vi.fn() };
 const wrapper = ({ children }) => (
   <ApiClientContext.Provider value={fakeClient}>{children}</ApiClientContext.Provider>
 );

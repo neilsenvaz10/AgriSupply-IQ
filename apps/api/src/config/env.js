@@ -25,6 +25,9 @@
  * @property {DatabasePoolConfig} databasePool Bounds for the connection pool and its probe.
  * @property {string | null} mlServiceUrl Base URL of the FastAPI service without trailing slash.
  * @property {number} mlServiceTimeoutMs
+ * @property {string | null} firebaseProjectId Firebase project whose ID tokens the API accepts, or null
+ *   when sign-in is not configured (personal endpoints then answer 503 AUTH_UNAVAILABLE; public endpoints
+ *   are unaffected). It is a public identifier, not a secret; no service-account key is needed to verify tokens.
  * @property {number} requestTimeoutMs
  * @property {string} bodyLimit JSON / urlencoded body size limit.
  * @property {LogLevel} logLevel
@@ -232,6 +235,15 @@ export function loadConfig(env = process.env) {
   const rawMl = read(env, 'ML_SERVICE_URL');
   if (rawMl !== undefined) mlServiceUrl = parseHttpBaseUrl(rawMl, 'ML_SERVICE_URL', issues);
   const mlServiceTimeoutMs = readInt(env, 'ML_SERVICE_TIMEOUT_MS', 5000, 100, 60000, issues);
+  let firebaseProjectId = null;
+  const rawProject = read(env, 'FIREBASE_PROJECT_ID');
+  if (rawProject !== undefined) {
+    if (/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(rawProject)) firebaseProjectId = rawProject;
+    else
+      issues.push(
+        'FIREBASE_PROJECT_ID must be a Firebase project id (6-30 lower-case letters, digits, hyphens).',
+      );
+  }
   const requestTimeoutMs = readInt(env, 'API_REQUEST_TIMEOUT_MS', 15000, 1000, 120000, issues);
   // Logging
   const rawLevel = read(env, 'LOG_LEVEL') ?? (nodeEnv === 'test' ? 'silent' : 'info');
@@ -252,6 +264,7 @@ export function loadConfig(env = process.env) {
     databasePool,
     mlServiceUrl,
     mlServiceTimeoutMs,
+    firebaseProjectId,
     requestTimeoutMs,
     bodyLimit: '100kb',
     logLevel,

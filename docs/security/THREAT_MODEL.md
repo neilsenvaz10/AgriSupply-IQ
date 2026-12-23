@@ -35,7 +35,7 @@
 
 | Boundary | Crossing | Controls today | Gaps |
 | --- | --- | --- | --- |
-| **B1** Browser to Express | Any request from any origin or script | **Implemented:** explicit CORS allowlist (no wildcard; required in production), Helmet security headers, JSON body limit (100 kb), request timeout, centralised error contract that never returns stacks or internals, `X-Request-Id` validation, published on host loopback only (`127.0.0.1:4000`). | **Planned:** authentication, authorization, rate limiting, TLS (development uses plain HTTP on loopback). Anyone who can reach port 4000 can call the API. |
+| **B1** Browser to Express | Any request from any origin or script | **Implemented:** explicit CORS allowlist (no wildcard; required in production), Helmet security headers, JSON body limit (100 kb), request timeout, centralised error contract that never returns stacks or internals, `X-Request-Id` validation, published on host loopback only (`127.0.0.1:4000`). | **Implemented (Milestone 13.1):** Firebase ID-token verification and per-farmer authorization on the personal `/api/v1/me` routes only (see [AUTHENTICATION.md](./AUTHENTICATION.md)); all other endpoints are intentionally public. **Planned:** rate limiting, TLS (development uses plain HTTP on loopback). Anyone who can reach port 4000 can call the public endpoints. |
 | **B2** Express to FastAPI | Express calls `GET /health` and `GET /ready`; later phases will send prediction inputs | **Implemented:** FastAPI is on the Compose network only (not published); the probe has a timeout, no redirects, a 16 KiB body bound and an identity check (`service: fasalytics-intelligence`), so a foreign service answering 200 is rejected. | **Planned:** service-to-service authentication. Inside the network any container could call FastAPI. Fine for the single-developer Compose network, not for shared hosting. |
 | **B3** Express to PostgreSQL | SQL over the network | **Implemented:** least-privilege application role (DML only: no DDL, no `TRUNCATE`, no access to the migration journal, no access to the maintenance database), role-name guard in config, bounded pool and statement timeouts, fixed parameter-free probe query, loopback-only published port. | **Planned:** TLS to the database (not needed on the private Compose network, required anywhere else). |
 | **B4** Developer machine to PostgreSQL | Migrations and tooling via `localhost:5433` | **Implemented:** migrator role used only by the migration CLI, never by the API; loopback bind. Migrations are explicit, never run at API start. | The admin role password sits in a local file. |
@@ -48,8 +48,8 @@
 
 Design constraints for later phases (all **Planned**):
 
-- Firebase Authentication is the intended identity provider (PROJECT.md). Express must verify ID tokens on
-  every protected route; the browser is never trusted to state who it is.
+- Firebase Authentication is the identity provider (PROJECT.md). Express verifies ID tokens on every protected
+  route (**Implemented** for `/api/v1/me` in Milestone 13.1); the browser is never trusted to state who it is.
 - Authorization is enforced in Express, not in the UI. Every query that returns user data must be scoped by
   the authenticated user id.
 - `/health/dependencies` and `/ready` reveal which infrastructure exists. Before any public deployment they
@@ -154,7 +154,7 @@ by digest. Until then audits are run by hand at milestone boundaries.
 | Topic | Development (this repository today) | Production (required, mostly **Planned**) |
 | --- | --- | --- |
 | Transport | Plain HTTP on loopback | TLS everywhere outside one trust zone |
-| Authentication | None | Firebase ID-token verification on protected routes |
+| Authentication | Firebase phone sign-in; ID tokens verified on `/api/v1/me` only (Milestone 13.1); needs a Firebase project | Same, with authorized domains, SMS region policy and quota reviewed |
 | Secrets | Local `.env` files, env vars in Compose | Secret manager or Compose/Swarm/Kubernetes secrets; rotation schedule |
 | CORS | Allowlist, loopback twins allowed | Explicit origins only (already enforced: `API_CORS_ORIGINS` is mandatory when `NODE_ENV=production`) |
 | Web container | Vite dev server with live reload | Static production build behind a hardened server |

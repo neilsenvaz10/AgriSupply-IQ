@@ -1,4 +1,5 @@
 import { createApp } from './app.js';
+import { createFirebaseVerifier } from './auth/firebaseVerifier.js';
 import { createDatabasePool } from './database/pool.js';
 
 /**
@@ -34,7 +35,16 @@ export function startServer(config, deps = {}) {
     appDeps.pool === undefined && config.databaseUrl !== null
       ? createPool(config, appDeps.logger ? { logger: appDeps.logger } : {})
       : undefined;
-  const app = createApp(config, owned ? { ...appDeps, pool: owned.pool } : appDeps);
+  const verifyToken =
+    appDeps.verifyToken ??
+    (config.firebaseProjectId === null
+      ? undefined
+      : createFirebaseVerifier({ projectId: config.firebaseProjectId }));
+  const app = createApp(config, {
+    ...appDeps,
+    ...(owned ? { pool: owned.pool } : {}),
+    ...(verifyToken ? { verifyToken } : {}),
+  });
   return new Promise((resolve, reject) => {
     const server = app.listen(config.port, config.host);
     // Bound slow clients (slowloris) and runaway requests.

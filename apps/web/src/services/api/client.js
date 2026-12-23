@@ -22,6 +22,13 @@ import { ApiError } from './errors';
  * @typedef {object} GetOptions
  * @property {ResponseParser<T>} parse Validates and types the JSON body.
  * @property {AbortSignal} [signal] Caller-supplied cancellation (for example on unmount).
+ * @property {string} [token] A Firebase ID token, sent as `Authorization: Bearer`. Only personal endpoints
+ *   (`/api/v1/me`) take one; public requests never carry credentials.
+ */
+
+/**
+ * @template T
+ * @typedef {GetOptions<T> & { body: unknown }} PutOptions
  */
 
 /**
@@ -30,6 +37,7 @@ import { ApiError } from './errors';
  * @property {number} timeoutMs
  * @property {<T>(path: string, options: GetOptions<T>) => Promise<T>} get Resolves with the
  *   parsed body, or rejects with an `ApiError`. Never resolves with fabricated data.
+ * @property {<T>(path: string, options: PutOptions<T>) => Promise<T>} put Sends a JSON body; same guarantees.
  */
 
 /**
@@ -53,11 +61,12 @@ export function createApiClient(options) {
   const { baseUrl, timeoutMs } = options;
   /**
    * @template T
+   * @param {'GET' | 'PUT'} method
    * @param {string} path
-   * @param {GetOptions<T>} options
+   * @param {GetOptions<T> & { body?: unknown }} options
    * @returns {Promise<T>}
    */
-  async function get(path, { parse, signal }) {
+  async function send(method, path, { parse, signal, token, body: payload }) {
     if (baseUrl === null) {
       throw new ApiError('config', 'API base URL is not configured (VITE_API_BASE_URL).');
     }
@@ -78,8 +87,13 @@ export function createApiClient(options) {
       let response;
       try {
         response = await doFetch(url, {
-          method: 'GET',
-          headers: { Accept: 'application/json' },
+          method,
+          headers: {
+            Accept: 'application/json',
+            ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
           signal: controller.signal,
         });
       } catch (cause) {
@@ -125,5 +139,10 @@ export function createApiClient(options) {
       signal?.removeEventListener('abort', onCallerAbort);
     }
   }
-  return { baseUrl, timeoutMs, get };
+  return {
+    baseUrl,
+    timeoutMs,
+    get: (path, options) => send('GET', path, options),
+    put: (path, options) => send('PUT', path, options),
+  };
 }

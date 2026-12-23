@@ -36,9 +36,11 @@
 | CI | Generated per run, masked, discarded | **Implemented** |
 | Shared / staging / production | A secret manager or orchestrator secrets (not environment variables baked into compose files) | **Planned** |
 
-Third-party keys (Groq, weather, routing, SMS/WhatsApp, Firebase service account) are blank placeholders in
+Third-party keys (Groq, weather, routing, SMS/WhatsApp) are blank placeholders in
 `.env.example`. When introduced they follow the same rules and are server-only (Express or FastAPI, never
-the browser).
+the browser). Firebase sign-in (Milestone 13.1) needs **no** secret: the API verifies ID tokens with the public project id
+(`FIREBASE_PROJECT_ID`), and the web app uses public web-app identifiers (`VITE_FIREBASE_*`). A Firebase service-account
+key is not used; if one is ever introduced it is server-only and lives in a git-ignored `secrets/` path.
 
 ## Docker environment-variable exposure
 

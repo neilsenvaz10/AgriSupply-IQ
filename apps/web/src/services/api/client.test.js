@@ -128,3 +128,54 @@ describe('createApiClient', () => {
     await assertion;
   });
 });
+
+describe('createApiClient credentials and PUT (Milestone 13.1)', () => {
+  const okFetch = () =>
+    vi.fn(/** @type {typeof fetch} */ (() => Promise.resolve(jsonResponse('ok'))));
+  const clientWith = (fetchImpl) =>
+    createApiClient({ baseUrl: 'http://api.test', timeoutMs: 1000, fetchImpl });
+  const initOf = (fetchImpl) => /** @type {RequestInit} */ (fetchImpl.mock.calls[0]?.[1]);
+
+  it('sends no Authorization header unless a token is given (public requests carry no credential)', async () => {
+    const fetchImpl = okFetch();
+    await clientWith(fetchImpl).get('/api/v1/states', { parse: asString });
+    expect(initOf(fetchImpl).headers).not.toHaveProperty('Authorization');
+    expect(initOf(fetchImpl).method).toBe('GET');
+    expect(initOf(fetchImpl).body).toBeUndefined();
+  });
+
+  it('sends the token as a Bearer credential when given', async () => {
+    const fetchImpl = okFetch();
+    await clientWith(fetchImpl).get('/api/v1/me', { parse: asString, token: 'abc.def.ghi' });
+    expect(initOf(fetchImpl).headers).toMatchObject({ Authorization: 'Bearer abc.def.ghi' });
+  });
+
+  it('PUTs a JSON body with the right content type', async () => {
+    const fetchImpl = okFetch();
+    await clientWith(fetchImpl).put('/api/v1/me', {
+      parse: asString,
+      token: 't',
+      body: { state_id: null },
+    });
+    const init = initOf(fetchImpl);
+    expect(init.method).toBe('PUT');
+    expect(init.body).toBe('{"state_id":null}');
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer t',
+    });
+  });
+
+  it('never puts the token in an error message or the URL', async () => {
+    const fetchImpl = vi.fn(
+      /** @type {typeof fetch} */ (() => Promise.resolve(new Response('{}', { status: 401 }))),
+    );
+    const error = await clientWith(fetchImpl)
+      .get('/api/v1/me', { parse: asString, token: 'secret-token-value' })
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(401);
+    expect(`${error.message} ${error.url}`).not.toContain('secret-token-value');
+    expect(String(fetchImpl.mock.calls[0]?.[0])).not.toContain('secret-token-value');
+  });
+});

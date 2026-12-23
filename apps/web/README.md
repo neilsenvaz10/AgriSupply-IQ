@@ -12,6 +12,11 @@ connects to PostgreSQL or the FastAPI service.
 > such, and a missing mandi price is never filled from state-level data. The other screens (forecasting,
 > comparison, allocation, simulation, copilot) remain **UI previews** with explicit "unavailable" states:
 > no model, forecast, recommendation or live feed exists. System Status is the real health check.
+>
+> Since Milestone 13.1 **Profile** is real when Firebase sign-in is configured (`VITE_FIREBASE_*` in `.env.local`, see
+> `.env.example` and [docs/security/AUTHENTICATION.md](../../docs/security/AUTHENTICATION.md)): a farmer signs in with a +91
+> mobile number and an SMS code, then saves a preferred state, district, mandi and commodities. Everything else stays public
+> and needs no sign-in; without the Firebase variables `/profile` says that sign-in is not available.
 
 ## Run it
 

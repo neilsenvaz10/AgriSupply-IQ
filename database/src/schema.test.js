@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getTableColumns, getTableName } from 'drizzle-orm';
+import { getTableConfig } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS_FOLDER } from './migrate.js';
 import * as schema from './schema/index.js';
@@ -15,6 +16,8 @@ const EXPECTED_TABLES = [
   'data_sources',
   'district_aliases',
   'districts',
+  'farmer_profile',
+  'farmer_profile_commodity',
   'geo_reference_set',
   'identity_decision',
   'identity_review_event',
@@ -66,7 +69,9 @@ describe('Drizzle schema', () => {
 
   it('gives every table a primary key', () => {
     for (const name of EXPECTED_TABLES) {
-      const hasPk = Object.values(getTableColumns(tableByName[name])).some((c) => c.primary);
+      const hasPk =
+        Object.values(getTableColumns(tableByName[name])).some((c) => c.primary) ||
+        getTableConfig(tableByName[name]).primaryKeys.length > 0; // a composite key
       expect(hasPk, name).toBe(true);
     }
   });

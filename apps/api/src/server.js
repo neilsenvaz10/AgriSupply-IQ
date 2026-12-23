@@ -38,6 +38,7 @@ async function main() {
       corsOrigins: config.corsOrigins,
       postgresConfigured: config.databaseUrl !== null,
       intelligenceServiceConfigured: config.mlServiceUrl !== null,
+      signInConfigured: config.firebaseProjectId !== null,
     });
   } catch (error) {
     const code = /** @type {NodeJS.ErrnoException} */ (error).code;

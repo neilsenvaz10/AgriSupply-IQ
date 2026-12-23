@@ -241,8 +241,17 @@ export async function runVerification({ appUrl, migrationUrl, ingestUrl = null }
         `SELECT table_name, privilege_type FROM information_schema.role_table_grants
           WHERE grantee = current_user AND table_schema = 'public' ORDER BY 1, 2`,
       );
+      // Milestone 13.1: the farmer profile tables are the only other relations the API writes, each with
+      // exactly the privileges below (profiles are never deleted; the crop list is never updated).
+      const profileWrites = {
+        farmer_profile: ['INSERT', 'UPDATE'],
+        farmer_profile_commodity: ['DELETE', 'INSERT'],
+      };
       const writable = grants.rows.filter(
-        (r) => r.privilege_type !== 'SELECT' && r.table_name !== 'system_metadata',
+        (r) =>
+          r.privilege_type !== 'SELECT' &&
+          r.table_name !== 'system_metadata' &&
+          !profileWrites[r.table_name]?.includes(r.privilege_type),
       );
       record(
         'application role is read-only on every canonical relation',

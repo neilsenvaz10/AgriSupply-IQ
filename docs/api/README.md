@@ -2,7 +2,7 @@
 
 The Express contract documents the operational endpoints (`/health`, `/health/dependencies`, `/ready`) and the
 read-only **historical** market endpoints under `/api/v1` (Milestone 2.3A; see
-[historical-market-api.md](./historical-market-api.md)). There are no forecast, live-price or write endpoints.
+[historical-market-api.md](./historical-market-api.md)). The only authenticated endpoints are `GET` and `PUT /api/v1/me` (the signed-in farmer's saved preferences, Milestone 13.1; see [../security/AUTHENTICATION.md](../security/AUTHENTICATION.md)); everything else is public and read-only.
 Both documents are OpenAPI 3.1 JSON and are checked by tests, so they cannot silently drift from the code.
 
 | Service                                                   | Contract                                                 | How it is kept correct                                                                                                                                                                           |

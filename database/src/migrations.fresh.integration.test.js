@@ -159,7 +159,7 @@ describe.runIf(runnable)(
       expect(ownsNothing.rows[0].n).toBe(0);
     });
 
-    it('leaves the application role read-only on every canonical relation (DML only on system_metadata)', async () => {
+    it('leaves the application role read-only on every canonical relation (DML only on system_metadata and the two farmer profile tables)', async () => {
       const result = await app.query(
         `SELECT c.relname,
               has_table_privilege(current_user, c.oid, 'SELECT') AS can_select,
@@ -176,6 +176,12 @@ describe.runIf(runnable)(
         const writes = [row.can_insert, row.can_update, row.can_delete];
         if (row.relname === 'system_metadata')
           expect(writes, row.relname).toEqual([true, true, true]);
+        // Milestone 13.1: profiles are created and updated, never deleted; the crop list is replaced by
+        // inserting and deleting rows, never updated.
+        else if (row.relname === 'farmer_profile')
+          expect(writes, row.relname).toEqual([true, true, false]);
+        else if (row.relname === 'farmer_profile_commodity')
+          expect(writes, row.relname).toEqual([true, false, true]);
         else expect(writes, row.relname).toEqual([false, false, false]);
       }
     });
