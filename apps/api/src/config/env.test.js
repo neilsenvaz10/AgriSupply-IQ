@@ -153,3 +153,54 @@ describe('FIREBASE_PROJECT_ID (Milestone 13.1)', () => {
     },
   );
 });
+
+describe('rate limits and proxy trust (Milestone 13.3)', () => {
+  it('defaults to generous, enabled limits and no trusted proxy', () => {
+    const config = loadConfig({});
+    expect(config.rateLimit).toMatchObject({
+      enabled: true,
+      windowMs: 60_000,
+      public: 300,
+      forecast: 60,
+      profileWrite: 20,
+      profileRead: 120,
+      authFailures: 60,
+    });
+    expect(config.trustProxy).toBe(0);
+  });
+
+  it('reads overrides', () => {
+    const config = loadConfig({
+      RATE_LIMIT_PUBLIC_PER_MINUTE: '1000',
+      RATE_LIMIT_FORECAST_PER_MINUTE: '120',
+      RATE_LIMIT_PROFILE_WRITE_PER_MINUTE: '40',
+      API_TRUST_PROXY: '1',
+    });
+    expect(config.rateLimit).toMatchObject({ public: 1000, forecast: 120, profileWrite: 40 });
+    expect(config.trustProxy).toBe(1);
+  });
+
+  it.each([
+    ['RATE_LIMIT_PUBLIC_PER_MINUTE', '0'],
+    ['RATE_LIMIT_PUBLIC_PER_MINUTE', '3'],
+    ['RATE_LIMIT_FORECAST_PER_MINUTE', 'many'],
+    ['RATE_LIMIT_PROFILE_WRITE_PER_MINUTE', '-1'],
+    ['API_TRUST_PROXY', '4'],
+    ['API_TRUST_PROXY', 'true'],
+    ['RATE_LIMIT_ENABLED', 'maybe'],
+  ])('rejects %s=%s, naming the variable and not the value', (name, value) => {
+    const issues = issuesFor({ [name]: value });
+    expect(issues.some((i) => i.startsWith(name))).toBe(true);
+    expect(issues.join(' ')).not.toContain(`=${value}`);
+  });
+
+  it('may be switched off in development and test, never in production', () => {
+    expect(loadConfig({ RATE_LIMIT_ENABLED: 'false' }).rateLimit.enabled).toBe(false);
+    const issues = issuesFor({
+      NODE_ENV: 'production',
+      API_CORS_ORIGINS: 'https://app.example.org',
+      RATE_LIMIT_ENABLED: 'false',
+    });
+    expect(issues).toContain('RATE_LIMIT_ENABLED=false is not allowed when NODE_ENV=production.');
+  });
+});

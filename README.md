@@ -125,7 +125,7 @@ cp database/.env.example database/.env
 docker compose --env-file database/.env up -d --build --wait
 
 # 3. Apply the database migrations (explicit; the API never migrates at startup)
-cd database && npm ci && npm run db:migrate && npm run db:verify && cd ..
+cd database && npm ci && npm run db:migrate && npm run db:inspect && cd ..   # db:verify is for throwaway databases only: see database/README.md
 
 # 4. Check it works
 curl http://localhost:4000/ready          # 200, status "ready"

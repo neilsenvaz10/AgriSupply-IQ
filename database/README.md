@@ -34,7 +34,7 @@ cp .env.example .env          # then replace every change_me_* with a long rando
 npm install
 npm run db:up                 # pulls the image, creates the volume, waits until healthy
 npm run db:migrate            # applies the migrations
-npm run db:verify             # proves connection, privileges and data access
+npm run db:inspect            # read-only look at THIS database (counts, privilege digest); db:verify is disposable-only
 ```
 
 Generate a password with, for example, PowerShell:
@@ -45,18 +45,19 @@ and are never printed by the scripts.
 
 ## Commands (run in `database/`)
 
-| Command                                   | What it does                                                                  |
-| ----------------------------------------- | ----------------------------------------------------------------------------- |
-| `npm run db:up`                           | Start the container (`docker compose up -d --wait db`)                        |
-| `npm run db:down`                         | Stop and remove only the `db` container. **The data volume is kept.**         |
-| `npm run db:status` / `db:logs`           | Container state / last 100 log lines                                          |
-| `npm run db:generate`                     | Create a new migration from changes to `src/schema`                           |
-| `npm run db:check`                        | Check that the migration history is consistent                                |
-| `npm run db:migrate`                      | Apply pending migrations (repeatable; safe to run any number of times)        |
-| `npm run db:verify`                       | Verify connections, migrations, data access and denied operations (33 checks) |
-| `npm run test:disposable`                 | Full verification against a **throwaway** PostgreSQL container (see below)    |
-| `npm test`                                | Unit tests; integration tests run when the database is reachable              |
-| `npm run check` / `lint` / `format:check` | JSDoc type check, ESLint, Prettier                                            |
+| Command                                   | What it does                                                                                                                                                     |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run db:up`                           | Start the container (`docker compose up -d --wait db`)                                                                                                           |
+| `npm run db:down`                         | Stop and remove only the `db` container. **The data volume is kept.**                                                                                            |
+| `npm run db:status` / `db:logs`           | Container state / last 100 log lines                                                                                                                             |
+| `npm run db:generate`                     | Create a new migration from changes to `src/schema`                                                                                                              |
+| `npm run db:check`                        | Check that the migration history is consistent                                                                                                                   |
+| `npm run db:migrate`                      | Apply pending migrations (repeatable; safe to run any number of times)                                                                                           |
+| `npm run db:inspect`                      | **Read-only** inspection of the configured (development) database: migrations, table count, row-count and privilege digests, grants on the farmer profile tables |
+| `npm run db:verify`                       | Verify connections, migrations, data access and denied operations. **Disposable PostgreSQL only** (see below)                                                    |
+| `npm run test:disposable`                 | Full verification against a **throwaway** PostgreSQL container (see below)                                                                                       |
+| `npm test`                                | Unit tests; integration tests run when the database is reachable                                                                                                 |
+| `npm run check` / `lint` / `format:check` | JSDoc type check, ESLint, Prettier                                                                                                                               |
 
 From the repository root the equivalent compose commands are:
 
@@ -205,3 +206,21 @@ Never run this against data you need. It affects only the `fasalytics_pgdata` vo
 - The init script passes passwords to `psql` as quoted variables and does not echo them.
 - `npm audit` reports 4 moderate findings in the dev-only `drizzle-kit` CLI (a nested old
   `esbuild`); runtime dependencies have none. See `docs/security/DEPENDENCY_AUDIT.md`.
+
+## `db:verify` runs only against a disposable database (Milestone 13.3)
+
+`db:verify` tries forbidden statements and rolled-back writes as several roles (application, migrator, optionally the
+ingestion role), so it refuses to run against anything that is not a throwaway PostgreSQL:
+
+- **No file is read.** `database/.env` is never consulted; every URL must be in the process environment
+  (`DATABASE_URL`, `DATABASE_MIGRATION_URL`, and `DATABASE_INGEST_URL` for the ingestion role). A missing ingestion URL is
+  reported as `NOTE: ingestion role checks SKIPPED`; `VERIFY_REQUIRE_INGEST=1` makes it mandatory (the disposable runner sets it).
+- **One server, one database.** All URLs must name the same host, port and database (a mixed configuration is refused).
+- **Development is refused.** Port 5433 (where Compose publishes the development database) and the in-network host names
+  `db` / `fasalytics-db` are refused, and every connection string in the environment must reach a database that carries the
+  disposable token (`FASALYTICS_DISPOSABLE_DB=1` plus `FASALYTICS_DISPOSABLE_TOKEN`, stamped into throwaway databases by
+  `npm run test:disposable` and by CI). The development database never carries it.
+- Messages name variables, never values: no password or connection string is printed.
+
+To check the **development** database use `npm run db:inspect` (one `BEGIN READ ONLY` transaction; prints counts and digests,
+never a row or a credential). CI's disposable database is published on port 55433, not 5433, so the 5433 refusal is absolute.

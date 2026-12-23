@@ -543,6 +543,9 @@ export function describeError(error) {
     case 'network':
       return 'The API could not be reached.';
     case 'http':
+      if (error instanceof ApiError && error.status === 429) {
+        return 'Too many requests right now. Please wait a moment and try again.';
+      }
       return error instanceof ApiError && error.status && error.status >= 500
         ? 'The API reported a problem while reading the historical data.'
         : 'The API rejected the request.';

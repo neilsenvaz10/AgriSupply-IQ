@@ -109,6 +109,7 @@ export const profileApi = {
 export function describeProfileError(error) {
   if (error instanceof ApiError) {
     if (error.status === 401) return 'Your sign-in has expired. Please sign in again.';
+    if (error.status === 429) return 'Too many requests. Please wait a moment and try again.';
     if (error.status === 503 || error.kind === 'network' || error.kind === 'timeout') {
       return 'Your profile could not be reached. Check your connection and try again.';
     }

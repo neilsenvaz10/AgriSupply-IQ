@@ -14,7 +14,7 @@ import { SERVICE_NAME } from '../version.js';
  * database writes of the API.
  *
  * @param {import('../database/pool.js').PoolLike} [pool] The read-only application pool.
- * @param {{ config?: Pick<import('../config/env.js').AppConfig, 'mlServiceUrl' | 'mlServiceTimeoutMs'>, fetchImpl?: typeof fetch, verifyToken?: import('../auth/firebaseVerifier.js').TokenVerifier }} [options]
+ * @param {{ config?: Pick<import('../config/env.js').AppConfig, 'mlServiceUrl' | 'mlServiceTimeoutMs'>, fetchImpl?: typeof fetch, verifyToken?: import('../auth/firebaseVerifier.js').TokenVerifier, limiters?: ReturnType<typeof import('../middleware/rateLimit.js').createRateLimiters>, logger?: import('../utils/logger.js').Logger }} [options]
  */
 export function createV1Router(pool, options = {}) {
   const router = Router();
@@ -26,7 +26,14 @@ export function createV1Router(pool, options = {}) {
     })
     .all(methodNotAllowed(['GET']));
   router.use(createMarketRouter(pool));
+  if (options.limiters) router.use('/forecasts', options.limiters.forecast);
   router.use(createForecastRouter(pool, options));
-  router.use(createMeRouter(pool, options.verifyToken ? { verifyToken: options.verifyToken } : {}));
+  router.use(
+    createMeRouter(pool, {
+      ...(options.verifyToken ? { verifyToken: options.verifyToken } : {}),
+      ...(options.limiters ? { limiters: options.limiters } : {}),
+      ...(options.logger ? { logger: options.logger } : {}),
+    }),
+  );
   return router;
 }

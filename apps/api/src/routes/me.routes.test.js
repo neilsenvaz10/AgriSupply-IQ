@@ -391,3 +391,73 @@ describe('OpenAPI document', () => {
     }
   });
 });
+
+describe('no way around authentication or caching (Milestone 13.3 review)', () => {
+  it.each([
+    ['HEAD /api/v1/me', (app) => request(app).head('/api/v1/me')],
+    ['GET /api/v1/me/', (app) => request(app).get('/api/v1/me/')],
+    ['GET /api/v1/ME (other case)', (app) => request(app).get('/api/v1/ME')],
+    ['PUT /api/v1/me/', (app) => request(app).put('/api/v1/me/').send(body())],
+    ['DELETE /api/v1/me', (app) => request(app).delete('/api/v1/me')],
+    ['POST /api/v1/me', (app) => request(app).post('/api/v1/me').send(body())],
+    ['PATCH /api/v1/me', (app) => request(app).patch('/api/v1/me').send(body())],
+  ])('%s without a token never reaches the database and is never cached', async (_name, send) => {
+    const { app, db } = appWith();
+    const res = await send(app);
+    expect([401, 404]).toContain(res.status); // 401 on the route (any case or slash), never a success
+    expect(res.status).not.toBe(200);
+    expect(db.pool.connect).not.toHaveBeenCalled();
+    if (res.status === 401) expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('marks every response of the route no-store: success, validation error, 401, 405', async () => {
+    const { app } = appWith();
+    const responses = [
+      await request(app).get('/api/v1/me').set(as('alice')),
+      await request(app).put('/api/v1/me').set(as('alice')).send({ nonsense: true }),
+      await request(app).get('/api/v1/me'),
+      await request(app).delete('/api/v1/me').set(as('alice')),
+    ];
+    expect(responses.map((r) => r.status)).toEqual([200, 400, 401, 405]);
+    for (const res of responses) expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('does not let a token meant for another Firebase provider act as a farmer (phone only)', async () => {
+    const { app } = appWith(
+      {},
+      {
+        verifyToken: async () => {
+          throw new InvalidTokenError();
+        },
+      },
+    );
+    const res = await request(app).get('/api/v1/me').set('Authorization', 'Bearer anonymous.token');
+    expect(res.status).toBe(401);
+  });
+
+  it('answers 503, with the same cache rule, when the token verifier itself fails', async () => {
+    const lines = [];
+    const logger = {
+      error: () => undefined,
+      warn: (m, f) => lines.push(JSON.stringify([m, f])),
+      info: () => undefined,
+      debug: () => undefined,
+    };
+    const failing = async () => {
+      throw new Error('firebase unavailable', {
+        cause: Object.assign(new Error('secret-token-text'), { code: 'app/network-error' }),
+      });
+    };
+    const { app } = appWith({}, { verifyToken: failing, logger });
+    const res = await request(app)
+      .get('/api/v1/me')
+      .set('Authorization', 'Bearer some.token.value');
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('AUTH_UNAVAILABLE');
+    expect(res.headers['cache-control']).toBe('no-store');
+    const log = lines.join('\n');
+    expect(log).toContain('token verification unavailable');
+    expect(log).toContain('app/network-error');
+    expect(log).not.toMatch(/secret-token-text|some\.token\.value/);
+  });
+});

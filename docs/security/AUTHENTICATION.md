@@ -1,8 +1,10 @@
 # Farmer authentication and saved profiles (Milestone 13.1)
 
-> **Status:** implemented and tested with a fake Firebase (unit tests) and a real disposable PostgreSQL. **Not yet
-> exercised against a real Firebase project**: that needs the console configuration in section 5 and a manual
-> sign-in test (section 7). Nothing here has been deployed.
+> **Status:** implemented and tested with a fake Firebase (unit tests) and a real disposable PostgreSQL. In Milestone 13.2
+> it was also exercised against a real Firebase project with **Firebase test phone numbers** (no SMS sent): sign-in, profile
+> save, reload, sign-out and two-account isolation passed against local servers and a disposable database (section 7).
+> Milestone 13.3 added rate limiting, dependency updates and the `db:verify` safety rules. Nothing here has been deployed,
+> and migration 0009 is **not yet applied to the development database**.
 
 ## 1. Product decision
 
@@ -52,7 +54,17 @@ belongs to the state (and to the district when the mandi's district is resolved)
 **Privileges.** The API's database role was read-only on all agricultural data (migration 0004). It keeps that, and
 gains exactly: `SELECT, INSERT, UPDATE` on `farmer_profile` (profiles are never deleted by the API) and
 `SELECT, INSERT, DELETE` on `farmer_profile_commodity` (the crop list is replaced, never updated). No `TRUNCATE`,
-no other table. `database/src/verify.js` and the fresh-migration test assert exactly this.
+no other table. **No other role holds any privilege on these two tables:** development gives the ingestion role
+`SELECT, INSERT` on every new table through default privileges, so migration 0009 first revokes everything from every
+non-owner role except the application role (recognised as the one that may write `system_metadata`), and
+`src/ingest/privileges.js` excludes the profile tables when the ingestion grant script is re-run. `database/src/verify.js`,
+the fresh-migration test and `farmerProfile.integration.test.js` (which reproduces development's default privileges, the
+ingestion role, a stray role and the reviewer/approver groups) assert exactly this.
+*Residual note on the one-use reference loader* (`src/reference/devLoad/loaderRole.js`): its login is created with
+`SELECT` on all tables because its own self-check requires that. It cannot be re-used on a database that holds the profile
+tables, because it also refuses to run when the live table fingerprint differs from the authorised baseline, and the
+fingerprint lists every base table (the two profile tables included). If it is ever adapted, exclude the profile tables
+from its grants and from its self-check first.
 
 **Rollback.** Drizzle migrations are forward-only; the tested reversal is `database/rollback/0009_farmer_profiles.down.sql`
 (deletes both tables and the journal row; refuses to run if a later migration exists). It is rehearsed in
@@ -87,18 +99,53 @@ to revoke sessions), it goes in a git-ignored `secrets/` path (already ignored: 
 8. Optional hardening in Google Cloud Console > APIs & Services > Credentials: restrict the browser API key to your
    web origins and to the Identity Toolkit API.
 
-## 6. Known limits (not done in 13.1)
+## 6. Rate limiting (Milestone 13.3)
 
-- No rate limiting in Express yet (planned with production hardening). OTP abuse is limited by Firebase and reCAPTCHA.
-- No account deletion or data export endpoint (the API role cannot delete profiles by design; a deletion workflow
-  needs its own reviewed design).
-- No ID-token revocation check (`checkRevoked`): it needs a service account. Tokens are short-lived (one hour).
+Implemented in `apps/api/src/middleware/rateLimit.js` (library: `express-rate-limit`), mounted before body parsing. Limits
+are per client address unless stated, per minute unless stated, and **generous on purpose**: many farmers share one address
+behind a mobile carrier's NAT, so the limits stop floods, not browsing.
+
+| Limiter | Applies to | Default |
+| --- | --- | ---: |
+| public | every `/api/v1` request | 300 |
+| forecast | `/api/v1/forecasts/*` (database read plus a call to the intelligence service) | 60 |
+| probes | `/ready`, `/health/dependencies` (they probe PostgreSQL and the intelligence service) | 120 |
+| profile (address) | `/api/v1/me` before authentication, protects token verification | 120 |
+| auth failures | rejected tokens (401) only, per 10 minutes; successful requests never count | 60 |
+| profile read / write | `GET` / `PUT /api/v1/me` **per signed-in farmer** (verified uid) | 120 / 20 |
+
+Liveness `/health` and CORS preflights are never limited. A limited request gets `429` with the standard error body
+(`RATE_LIMITED`), `Retry-After`, the `RateLimit` / `RateLimit-Policy` headers (exposed to the browser through CORS) and
+`Cache-Control: no-store`; the web app shows "Too many requests... wait a moment". Every limit is tunable with
+`RATE_LIMIT_*` variables, and switching the limiter off is refused when `NODE_ENV=production`.
+
+**Client address.** By default the socket address is used and `X-Forwarded-For` is **ignored**, so a caller cannot dodge a
+limit by forging it. Behind a reverse proxy set `API_TRUST_PROXY` to the number of trusted proxies; otherwise every farmer
+would share the proxy's address and one limit. IPv6 clients are counted by network, not by single address.
+
+**Limits of this design.** Counters live in the memory of one API process: each instance counts separately, and a restart
+resets them. That is adequate for the current single instance; running several instances needs a shared store (for example
+Redis) before the limits mean what they say. OTP abuse (SMS pumping) is limited by Firebase's own quotas, reCAPTCHA and the
+SMS region policy, not by this API. Nothing is logged with a client address, uid, token or phone number; a limit being
+reached is logged once per window with the limiter name and path only.
+
+## 7. Known limits
+
+- **Revoked tokens are not detected.** The API checks signature, issuer, audience, expiry and the phone provider, but not
+  whether Firebase has revoked the session (`checkRevoked`), because that needs a service-account credential this
+  repository deliberately does not hold. A token stays acceptable until it expires (about one hour). This is *not*
+  implemented and *not* tested; do not describe it as present.
+- No account deletion or data export endpoint (the API role cannot delete profiles by design; a deletion workflow needs its own
+  reviewed design).
 - Language and alert preferences on the profile page remain "not available yet".
-- `body-parser` and `qs` (Express dependencies) and `react-router` have open `npm audit` advisories that predate this
-  milestone and are unrelated to Firebase; see `docs/security/DEPENDENCY_AUDIT.md`.
+- `GET /health/dependencies` and `/ready` are unauthenticated and name the infrastructure behind the API (now rate limited);
+  restrict them to internal probes before any public deployment.
+- Dependencies: see `docs/security/DEPENDENCY_AUDIT.md` (0 open advisories in both apps after Milestone 13.3).
 
-## 7. Manual check against a real Firebase project (not yet performed)
+## 8. Manual check against a real Firebase project (performed in Milestone 13.2)
 
-With the console configured and the stack running: open `/profile`, sign in with a test number and code, save a
-profile, reload (still signed in), call `GET /api/v1/me` from a second browser profile with a different number (empty),
-sign out. Record the result in the milestone report.
+With the console configured and the stack running: open `/profile`, sign in with a Firebase **test** number and code, save a
+profile, reload (still signed in), sign in with a second test number (empty profile), sign out. Repeat after any change to
+authentication, the router or the Firebase SDK. Done in Milestone 13.2 with two test numbers against a local API and web
+server and a throwaway PostgreSQL; **not yet done against the Docker stack** (its images predate Milestone 13.1) and not with a
+real SMS.

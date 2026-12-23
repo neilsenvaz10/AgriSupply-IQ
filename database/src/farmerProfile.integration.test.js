@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { runMigrations } from './migrate.js';
+import { grantIngestPrivileges } from './ingest/privileges.js';
 import { describeIntegration } from './test/db.js';
 import { assertDisposable, guardedUrl } from './test/disposable.js';
 import { createGeoDatabase } from './test/geoDatabase.js';
@@ -185,6 +186,118 @@ describeIntegration('farmer profile tables (disposable database)', () => {
       );
     });
   });
+
+  it('gives no role other than the owner and the application role any privilege on the profile tables', async () => {
+    // Covers the ingestion role (development hands it SELECT and INSERT on new tables by default privilege) and the
+    // reviewer and approver groups, whichever of them exist in this cluster.
+    const appUser = new URL(process.env['DATABASE_URL'] ?? '').username;
+    const others = await owner.query(
+      `SELECT c.relname, pg_get_userbyid(a.grantee) AS grantee, a.privilege_type
+         FROM pg_class c, LATERAL aclexplode(c.relacl) a
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1)
+          AND a.grantee <> c.relowner AND pg_get_userbyid(a.grantee) <> $2
+        ORDER BY 1, 2, 3`,
+      [PROFILE_TABLES, appUser],
+    );
+    expect(others.rows).toEqual([]);
+    for (const role of ['fasalytics_ingest', 'fasalytics_reviewer', 'fasalytics_approver']) {
+      const exists = await owner.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [role]);
+      if (exists.rowCount === 0) continue; // the ingestion role is optional in a cluster
+      const held = await owner.query(
+        `SELECT c.relname, p FROM pg_class c CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+          WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1)
+            AND has_table_privilege($2, c.oid, p)`,
+        [PROFILE_TABLES, role],
+      );
+      expect(held.rows, role).toEqual([]);
+    }
+  });
+
+  it('revokes what development default privileges hand to the ingestion, review and any other role, and nothing else', async () => {
+    // Reproduces development: before the migration runs, default privileges give the application role full DML and
+    // give the ingestion role, a stray role and the review groups SELECT and INSERT on every new table.
+    const suffixHex = randomBytes(4).toString('hex');
+    const database = `fp_harden_${suffixHex}`;
+    const stray = `fp_stray_${suffixHex}`;
+    const adminUrl = await guardedUrl('DATABASE_ADMIN_URL');
+    const migrationUrl = await guardedUrl('DATABASE_MIGRATION_URL');
+    const appUser = new URL(await guardedUrl('DATABASE_URL')).username;
+    const migrator = new URL(migrationUrl).username;
+    const urlFor = (/** @type {string} */ base) => {
+      const url = new URL(base);
+      url.pathname = `/${database}`;
+      return url.toString();
+    };
+    const admin = new pg.Pool({ connectionString: adminUrl, max: 2 });
+    admin.on('error', () => undefined);
+    /** @type {pg.Pool | undefined} */ let inDb;
+    try {
+      const ingestExists =
+        (await admin.query("SELECT 1 FROM pg_roles WHERE rolname = 'fasalytics_ingest'"))
+          .rowCount ?? 0;
+      await admin.query(`CREATE ROLE ${stray} NOLOGIN`);
+      await admin.query(`CREATE DATABASE ${database} OWNER ${migrator}`);
+      await admin.query(
+        `ALTER DATABASE ${database} SET fasalytics.disposable_token = '${process.env['FASALYTICS_DISPOSABLE_TOKEN']}'`,
+      );
+      const extras = [stray, 'fasalytics_reviewer', 'fasalytics_approver'];
+      if (ingestExists > 0) extras.push('fasalytics_ingest');
+      const setup = new pg.Pool({ connectionString: urlFor(migrationUrl), max: 1 });
+      setup.on('error', () => undefined);
+      try {
+        await setup.query(
+          `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${appUser}`,
+        );
+        for (const role of extras)
+          await setup.query(
+            `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO ${role}`,
+          );
+      } finally {
+        await setup.end();
+      }
+      await runMigrations(urlFor(migrationUrl));
+      // The ingestion grant script runs AFTER the migrations and hands out blanket SELECT and INSERT grants; it must
+      // not reach the profile tables either. (The short-lived reference-loader login is deliberately not covered: its
+      // own check requires SELECT on every table.)
+      if (ingestExists > 0) await grantIngestPrivileges(urlFor(migrationUrl), 'fasalytics_ingest');
+      const db = (inDb = new pg.Pool({ connectionString: urlFor(adminUrl), max: 2 }));
+      db.on('error', () => undefined);
+      const can = async (/** @type {string} */ role, /** @type {string} */ table) =>
+        (
+          await db.query(
+            `SELECT p FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p
+              WHERE has_table_privilege($1, $2, p) ORDER BY 1`,
+            [role, `public.${table}`],
+          )
+        ).rows.map((r) => r.p);
+      // The application role keeps exactly what it needs ...
+      expect(await can(appUser, 'farmer_profile')).toEqual(['INSERT', 'SELECT', 'UPDATE']);
+      expect(await can(appUser, 'farmer_profile_commodity')).toEqual([
+        'DELETE',
+        'INSERT',
+        'SELECT',
+      ]);
+      // ... and every other role holds nothing on either table ...
+      for (const role of extras)
+        for (const table of PROFILE_TABLES)
+          expect(await can(role, table), `${role} on ${table}`).toEqual([]);
+      // ... while their access to everything else is untouched.
+      for (const role of extras)
+        expect(await can(role, 'states'), `${role} on states`).toEqual(['INSERT', 'SELECT']);
+      expect(await can(appUser, 'system_metadata')).toEqual([
+        'DELETE',
+        'INSERT',
+        'SELECT',
+        'UPDATE',
+      ]);
+      expect(await can(appUser, 'states')).toEqual(['SELECT']);
+    } finally {
+      await inDb?.end().catch(() => undefined);
+      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`).catch(() => undefined);
+      await admin.query(`DROP ROLE IF EXISTS ${stray}`).catch(() => undefined);
+      await admin.end().catch(() => undefined);
+    }
+  }, 120_000);
 
   it('rehearses the rollback script: tables go, nothing else changes, and the migration applies again', async () => {
     const database = `fp_rollback_${randomBytes(4).toString('hex')}`;

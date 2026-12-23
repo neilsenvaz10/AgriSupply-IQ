@@ -10,7 +10,8 @@ import pg from 'pg';
  *   - UPDATE only on the progress columns of `ingestion_runs` (status, counters, checkpoint);
  *   - USAGE/SELECT on sequences (the rejection identity column);
  *   - NO DELETE, NO TRUNCATE, NO DDL, no ownership, no write access to `measurement_units`
- *     (conversion factors) or `system_metadata`.
+ *     (conversion factors) or `system_metadata`;
+ *   - NOTHING on the farmer profile tables (Milestone 13.1): they are personal data of the application role alone.
  *
  * Idempotency and conflict handling need nothing more: duplicates are skipped with
  * `INSERT ... ON CONFLICT DO NOTHING`, conflicting records are INSERTed into
@@ -78,6 +79,18 @@ export async function grantIngestPrivileges(migrationUrl, ingestRole) {
            LOOP
              IF to_regclass('public.' || t) IS NOT NULL THEN
                EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.%I FROM ${role}', t);
+             END IF;
+           END LOOP;
+         END $$`,
+      );
+      // Milestone 13.1: farmer profiles belong to the application role alone. The importer gets nothing on them, not
+      // even SELECT (they are personal data), whatever order the scripts are run in.
+      await client.query(
+        `DO $$ DECLARE t text; BEGIN
+           FOREACH t IN ARRAY ARRAY['farmer_profile', 'farmer_profile_commodity']
+           LOOP
+             IF to_regclass('public.' || t) IS NOT NULL THEN
+               EXECUTE format('REVOKE ALL ON TABLE public.%I FROM ${role}', t);
              END IF;
            END LOOP;
          END $$`,

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FASALYTICS Express API (operational and historical market endpoints)",
-    "version": "0.4.0",
-    "description": "Operational endpoints (/health, /health/dependencies, /ready) and the read-only HISTORICAL market endpoints under /api/v1 (Milestone 2.3A). All /api/v1 data endpoints are GET-only and return historical snapshot data: every response carries meta.is_live = false. Four granularities are kept strictly separate: mandi-daily, state-daily, national-monthly and the national monthly WPI index. No forecasts, live data or write operations exist. Contract tests compare live responses with this document. Milestone 13.1 adds the personal endpoints GET and PUT /api/v1/me, the only authenticated routes and the only database writes of the API; every other endpoint stays public and GET-only."
+    "version": "0.5.0",
+    "description": "Operational endpoints (/health, /health/dependencies, /ready) and the read-only HISTORICAL market endpoints under /api/v1 (Milestone 2.3A). All /api/v1 data endpoints are GET-only and return historical snapshot data: every response carries meta.is_live = false. Four granularities are kept strictly separate: mandi-daily, state-daily, national-monthly and the national monthly WPI index. No forecasts, live data or write operations exist. Contract tests compare live responses with this document. Milestone 13.1 adds the personal endpoints GET and PUT /api/v1/me, the only authenticated routes and the only database writes of the API; every other endpoint stays public and GET-only. Every /api/v1 endpoint can answer 429 RATE_LIMITED with Retry-After when one client sends a flood of requests."
   },
   "servers": [
     {
@@ -1623,6 +1623,7 @@
               }
             }
           },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "400": {
             "description": "Invalid query parameter (INVALID_PARAMETER).",
             "content": {
@@ -1693,6 +1694,7 @@
               }
             }
           },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "401": {
             "description": "No valid Firebase ID token (UNAUTHENTICATED).",
             "content": {
@@ -1788,6 +1790,7 @@
               }
             }
           },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "401": {
             "description": "No valid Firebase ID token (UNAUTHENTICATED).",
             "content": {
@@ -1820,6 +1823,31 @@
     }
   },
   "components": {
+    "responses": {
+      "TooManyRequests": {
+        "description": "Too many requests from this client (RATE_LIMITED). Wait Retry-After seconds. The limits are generous (hundreds per minute for browsing, fewer for forecasts and profile writes) and exist to stop floods, not browsing.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": { "type": "integer", "minimum": 1 }
+          },
+          "RateLimit": {
+            "description": "IETF draft RateLimit header: remaining requests and seconds until reset.",
+            "schema": { "type": "string" }
+          },
+          "RateLimit-Policy": {
+            "description": "IETF draft RateLimit-Policy header: the limit and its window.",
+            "schema": { "type": "string" }
+          },
+          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+        },
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+          }
+        }
+      }
+    },
     "parameters": {
       "RequestId": {
         "name": "X-Request-Id",
@@ -2065,6 +2093,7 @@
                   "UNAUTHENTICATED",
                   "AUTH_UNAVAILABLE",
                   "UNSUPPORTED_MEDIA_TYPE",
+                  "RATE_LIMITED",
                   "INTERNAL_ERROR"
                 ]
               },

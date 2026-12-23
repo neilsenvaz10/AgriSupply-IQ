@@ -32,6 +32,32 @@ CREATE INDEX "farmer_profile_commodity_ix" ON "farmer_profile_commodity" USING b
 -- they are narrower than the default: profiles are created and updated but never deleted by the API, and the crop
 -- list is replaced by deleting and inserting rows (never updated). Like migration 0004, the role is not named: every
 -- non-owner role that was handed the unwanted privilege loses it. TRUNCATE is never granted.
+--
+-- Nobody else may touch these tables at all. Development hands the ingestion role SELECT and INSERT on every new
+-- table through default privileges (database/src/ingest/privileges.js), and the review groups or any future role could
+-- be handed something the same way. So first every privilege is taken away from every non-owner role EXCEPT the
+-- application role. The application role is recognised, without naming it, as the role that may write
+-- system_metadata: the one table migration 0004 left writable. The ingestion, review and group roles cannot.
+DO $$
+DECLARE
+	rel text;
+	grantee_oid oid;
+BEGIN
+	FOREACH rel IN ARRAY ARRAY['farmer_profile', 'farmer_profile_commodity'] LOOP
+		FOR grantee_oid IN
+			SELECT DISTINCT a.grantee
+			FROM pg_class c, LATERAL aclexplode(c.relacl) a
+			WHERE c.oid = ('public.' || rel)::regclass
+				AND a.grantee <> c.relowner AND a.grantee <> 0
+				AND NOT has_table_privilege(a.grantee, 'public.system_metadata', 'UPDATE')
+		LOOP
+			EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', rel, pg_get_userbyid(grantee_oid));
+		END LOOP;
+	END LOOP;
+END
+$$;
+--> statement-breakpoint
+-- Then the application role is narrowed from the default to exactly what it needs.
 DO $$
 DECLARE
 	grantee_oid oid;

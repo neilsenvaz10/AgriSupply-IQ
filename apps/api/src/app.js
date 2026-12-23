@@ -1,6 +1,7 @@
 import express from 'express';
 import helmet from 'helmet';
 import { corsAllowlist } from './middleware/cors.js';
+import { createRateLimiters } from './middleware/rateLimit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
 import { requestId } from './middleware/requestId.js';
@@ -10,6 +11,9 @@ import { createHealthRouter } from './routes/health.routes.js';
 import { createReadyRouter } from './routes/ready.routes.js';
 import { createV1Router } from './routes/v1.routes.js';
 import { silentLogger } from './utils/logger.js';
+
+/** Largest body `PUT /api/v1/me` accepts (a profile is well under 2 KB). */
+export const PROFILE_BODY_LIMIT = '8kb';
 
 /**
  * @typedef {object} AppDependencies
@@ -27,8 +31,11 @@ import { silentLogger } from './utils/logger.js';
  * Binding and lifecycle live in `lifecycle.js` / `server.js`.
  *
  * Middleware order matters:
- *   request id -> logging -> security headers -> CORS allowlist -> timeout -> body parsing
+ *   request id -> logging -> security headers -> CORS allowlist -> rate limits -> timeout -> body parsing
  *   -> routes -> 404 -> centralised error handler
+ *
+ * Rate limiting sits before body parsing so a flood is refused before any body is read. `/health` (liveness) is
+ * never limited.
  *
  * @param {import('./config/env.js').AppConfig} config
  * @param {AppDependencies} [deps]
@@ -38,12 +45,19 @@ export function createApp(config, deps = {}) {
   const logger = deps.logger ?? silentLogger;
   const app = express();
   app.disable('x-powered-by');
+  // 0 = no proxy: the socket address identifies the client and X-Forwarded-For is ignored (see middleware/rateLimit.js).
+  app.set('trust proxy', config.trustProxy);
   app.set('etag', false);
   app.use(requestId);
   app.use(requestLogger(logger));
   app.use(helmet());
   app.use(corsAllowlist(config.corsOrigins));
+  const limiters = createRateLimiters(config, logger);
+  app.use('/api/v1', limiters.publicApi);
+  app.use(['/ready', '/health/dependencies'], limiters.probes);
   app.use(requestTimeout(config.requestTimeoutMs));
+  // The personal endpoint takes a few hundred bytes: refuse anything larger before the general parser sees it.
+  app.use('/api/v1/me', express.json({ limit: PROFILE_BODY_LIMIT }));
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
   const probe = {
@@ -58,6 +72,8 @@ export function createApp(config, deps = {}) {
       config,
       ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
       ...(deps.verifyToken ? { verifyToken: deps.verifyToken } : {}),
+      limiters,
+      logger,
     }),
   );
   app.use(notFound);

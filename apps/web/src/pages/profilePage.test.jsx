@@ -457,3 +457,33 @@ describe('the saved profile', () => {
     expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(20);
   });
 });
+
+describe('when the API says "too many requests" (Milestone 13.3)', () => {
+  it('tells the farmer to wait, keeps the edits, and does not sign them out', async () => {
+    const { service } = createFakeAuth({ user: SIGNED_IN });
+    const fetchImpl = apiWith((init) =>
+      init.method === 'PUT'
+        ? { status: 429, body: { error: { code: 'RATE_LIMITED' } } }
+        : { body: profileBody(SAVED_PROFILE) },
+    );
+    renderApp('/profile', { fetchImpl, auth: service });
+    fireEvent.click(await screen.findByRole('button', { name: `Remove ${COMMODITIES[0].name}` }));
+    fireEvent.click(screen.getByRole('button', { name: /save preferences/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/too many requests.*wait a moment/i);
+    expect(screen.getByRole('button', { name: /save preferences/i })).toBeEnabled();
+    expect(screen.getByText(/signed in as/i)).toBeVisible();
+    expect(service.signOut).not.toHaveBeenCalled();
+  });
+
+  it('shows the same plain message when a public page is rate limited', async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { code: 'RATE_LIMITED' } }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '30' },
+        }),
+    );
+    renderApp('/commodities', { fetchImpl });
+    expect(await screen.findAllByText(/too many requests right now/i)).not.toHaveLength(0);
+  });
+});

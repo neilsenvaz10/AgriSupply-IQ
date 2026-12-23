@@ -25,6 +25,10 @@
  * @property {DatabasePoolConfig} databasePool Bounds for the connection pool and its probe.
  * @property {string | null} mlServiceUrl Base URL of the FastAPI service without trailing slash.
  * @property {number} mlServiceTimeoutMs
+ * @property {RateLimitConfig} rateLimit Per-client request limits (in-memory, per process).
+ * @property {number} trustProxy Number of reverse proxies in front of the API whose `X-Forwarded-For` is trusted to
+ *   identify the client (0 = none: the socket address is used and the header is ignored). Rate limits are keyed by
+ *   client address, so this MUST match the deployment, or every farmer behind a proxy shares one limit.
  * @property {string | null} firebaseProjectId Firebase project whose ID tokens the API accepts, or null
  *   when sign-in is not configured (personal endpoints then answer 503 AUTH_UNAVAILABLE; public endpoints
  *   are unaffected). It is a public identifier, not a secret; no service-account key is needed to verify tokens.
@@ -42,6 +46,23 @@
  * @property {number} idleTimeoutMs Idle connections are closed after this long.
  * @property {number} queryTimeoutMs Longest a single statement may run (client and server side).
  * @property {number} healthTimeoutMs Overall budget of one `/health/dependencies` database probe.
+ */
+
+/**
+ * Requests allowed per client per window. Limits are deliberately generous: many farmers share one address behind
+ * a mobile carrier's NAT, so they protect the service from floods, not from ordinary browsing.
+ *
+ * @typedef {object} RateLimitConfig
+ * @property {boolean} enabled
+ * @property {number} windowMs Window of the per-minute limits.
+ * @property {number} public All `/api/v1` requests per client address.
+ * @property {number} forecast Forecast requests (database plus intelligence service) per client address.
+ * @property {number} probes `/ready` and `/health/dependencies` per client address (liveness `/health` is never limited).
+ * @property {number} profileIp `/api/v1/me` requests per client address, before authentication.
+ * @property {number} profileRead `GET /api/v1/me` per signed-in farmer.
+ * @property {number} profileWrite `PUT /api/v1/me` per signed-in farmer.
+ * @property {number} authFailures Rejected sign-in tokens (401) per client address per `authFailureWindowMs`.
+ * @property {number} authFailureWindowMs
  */
 
 /** Raised when configuration is invalid. `issues` name variables and rules, never values. */
@@ -80,6 +101,15 @@ function safeDecode(value) {
  */
 function isPrivilegedRole(username) {
   return /^postgres$|admin|migrator|superuser|^root$/i.test(username);
+}
+
+function readBool(env, key, fallback, issues) {
+  const raw = read(env, key);
+  if (raw === undefined) return fallback;
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  issues.push(`${key} must be true or false.`);
+  return fallback;
 }
 
 function readInt(env, key, fallback, min, max, issues) {
@@ -235,6 +265,23 @@ export function loadConfig(env = process.env) {
   const rawMl = read(env, 'ML_SERVICE_URL');
   if (rawMl !== undefined) mlServiceUrl = parseHttpBaseUrl(rawMl, 'ML_SERVICE_URL', issues);
   const mlServiceTimeoutMs = readInt(env, 'ML_SERVICE_TIMEOUT_MS', 5000, 100, 60000, issues);
+  const rateLimitEnabled = readBool(env, 'RATE_LIMIT_ENABLED', true, issues);
+  if (!rateLimitEnabled && isProduction) {
+    issues.push('RATE_LIMIT_ENABLED=false is not allowed when NODE_ENV=production.');
+  }
+  const rateLimit = {
+    enabled: rateLimitEnabled,
+    windowMs: 60_000,
+    public: readInt(env, 'RATE_LIMIT_PUBLIC_PER_MINUTE', 300, 10, 100000, issues),
+    forecast: readInt(env, 'RATE_LIMIT_FORECAST_PER_MINUTE', 60, 5, 100000, issues),
+    probes: readInt(env, 'RATE_LIMIT_PROBES_PER_MINUTE', 120, 10, 100000, issues),
+    profileIp: readInt(env, 'RATE_LIMIT_PROFILE_IP_PER_MINUTE', 120, 10, 100000, issues),
+    profileRead: readInt(env, 'RATE_LIMIT_PROFILE_READ_PER_MINUTE', 120, 10, 100000, issues),
+    profileWrite: readInt(env, 'RATE_LIMIT_PROFILE_WRITE_PER_MINUTE', 20, 5, 100000, issues),
+    authFailures: readInt(env, 'RATE_LIMIT_AUTH_FAILURES_PER_10_MIN', 60, 5, 100000, issues),
+    authFailureWindowMs: 600_000,
+  };
+  const trustProxy = readInt(env, 'API_TRUST_PROXY', 0, 0, 3, issues);
   let firebaseProjectId = null;
   const rawProject = read(env, 'FIREBASE_PROJECT_ID');
   if (rawProject !== undefined) {
@@ -264,6 +311,8 @@ export function loadConfig(env = process.env) {
     databasePool,
     mlServiceUrl,
     mlServiceTimeoutMs,
+    rateLimit,
+    trustProxy,
     firebaseProjectId,
     requestTimeoutMs,
     bodyLimit: '100kb',

@@ -227,7 +227,11 @@ async function main() {
     env,
   );
   await step('migration runner (must report up to date)', ['node', 'src/migrate.js'], env);
-  await step('privilege and data-access verification', ['node', 'src/verify.js'], env);
+  // The ingestion role exists in this container, so its checks are mandatory here (never silently skipped).
+  await step('privilege and data-access verification', ['node', 'src/verify.js'], {
+    ...env,
+    VERIFY_REQUIRE_INGEST: '1',
+  });
   // Optional: FASALYTICS_TEST_JSON=<file> also writes a machine-readable result (used to audit skips).
   const jsonOut = process.env.FASALYTICS_TEST_JSON;
   await step(

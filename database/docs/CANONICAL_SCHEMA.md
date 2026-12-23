@@ -194,7 +194,7 @@ PRIVILEGES` give the application role `SELECT/INSERT/UPDATE/DELETE` on tables an
 cd database
 npm run db:migrate                 # apply pending migrations (repeatable, advisory-locked)
 npm run db:check                   # migration history consistent
-npm run db:verify                  # connections, privileges, canonical-schema access (33 checks)
+npm run db:verify                  # connections, privileges, canonical-schema access (DISPOSABLE databases only; see database/README.md)
 npm test                           # unit tests; integration tests need a migrated database
 npm run test:disposable            # everything above against a THROWAWAY container (never your data)
 ```

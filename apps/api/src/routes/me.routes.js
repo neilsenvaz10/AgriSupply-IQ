@@ -72,11 +72,20 @@ export function parseProfileBody(body) {
 
 /**
  * @param {import('../database/pool.js').PoolLike | undefined} pool
- * @param {{ verifyToken?: import('../auth/firebaseVerifier.js').TokenVerifier }} [options]
+ * @param {{ verifyToken?: import('../auth/firebaseVerifier.js').TokenVerifier,
+ *   limiters?: Pick<ReturnType<typeof import('../middleware/rateLimit.js').createRateLimiters>, 'profileIp' | 'authFailures' | 'profileRead' | 'profileWrite'>,
+ *   logger?: import('../utils/logger.js').Logger }} [options]
  */
 export function createMeRouter(pool, options = {}) {
   const router = Router();
-  const auth = requireAuth(options.verifyToken);
+  const auth = requireAuth(options.verifyToken, options.logger);
+  const pass = /** @type {import('express').RequestHandler} */ ((_req, _res, next) => next());
+  const {
+    profileIp = pass,
+    authFailures = pass,
+    profileRead = pass,
+    profileWrite = pass,
+  } = options.limiters ?? {};
   const respond = (/** @type {import('express').Response} */ res, profile) => {
     res.json({
       data: profile,
@@ -90,12 +99,14 @@ export function createMeRouter(pool, options = {}) {
   });
   router
     .route('/me')
-    .all(auth)
-    .get(async (_req, res) => {
+    // Cheapest first: per client address, then rejected-token count, then the (more expensive) token check, and only
+    // then the per-farmer limits that need a verified identity.
+    .all(profileIp, authFailures, auth)
+    .get(profileRead, async (_req, res) => {
       const { uid } = res.locals['auth'];
       respond(res, await readOnly(pool, (c) => readProfile(c, uid)));
     })
-    .put(async (req, res) => {
+    .put(profileWrite, async (req, res) => {
       if (!req.is('application/json')) {
         throw new HttpError(415, 'UNSUPPORTED_MEDIA_TYPE', 'Send the profile as application/json.');
       }

@@ -121,13 +121,13 @@ jobs:
           app_pw=$(openssl rand -hex 24)
           disposable_token=$(openssl rand -hex 24)
           for secret in "$admin_pw" "$migrator_pw" "$app_pw" "$disposable_token"; do echo "::add-mask::$secret"; done
-          app_url="postgresql://fasalytics_app:${app_pw}@127.0.0.1:5433/fasalytics"
+          app_url="postgresql://fasalytics_app:${app_pw}@127.0.0.1:55433/fasalytics"
           {
             echo "DATABASE_URL=${app_url}"
             echo "TEST_DATABASE_URL=${app_url}"
-            echo "DATABASE_MIGRATION_URL=postgresql://fasalytics_migrator:${migrator_pw}@127.0.0.1:5433/fasalytics"
+            echo "DATABASE_MIGRATION_URL=postgresql://fasalytics_migrator:${migrator_pw}@127.0.0.1:55433/fasalytics"
             # Used only by the identity-workflow tests to create SYNTHETIC login roles in this throwaway database.
-            echo "DATABASE_ADMIN_URL=postgresql://fasalytics_admin:${admin_pw}@127.0.0.1:5433/fasalytics"
+            echo "DATABASE_ADMIN_URL=postgresql://fasalytics_admin:${admin_pw}@127.0.0.1:55433/fasalytics"
             echo "FASALYTICS_DISPOSABLE_DB=1"
             echo "FASALYTICS_DISPOSABLE_TOKEN=${disposable_token}"
           } >> "$GITHUB_ENV"
@@ -138,7 +138,7 @@ jobs:
             -e DB_MIGRATOR_USER=fasalytics_migrator -e DB_MIGRATOR_PASSWORD="$migrator_pw" \
             -e DB_APP_USER=fasalytics_app -e DB_APP_PASSWORD="$app_pw" \
             -v "$PWD/database/init:/docker-entrypoint-initdb.d:ro" \
-            -p 127.0.0.1:5433:5432 "$POSTGRES_IMAGE" >/dev/null
+            -p 127.0.0.1:55433:5432 "$POSTGRES_IMAGE" >/dev/null
           # TCP check: the temporary server used during first-time initialisation has no TCP socket.
           for _ in $(seq 1 60); do
             if docker exec ci-postgres pg_isready -h 127.0.0.1 -U fasalytics_admin -d fasalytics >/dev/null 2>&1; then
@@ -159,7 +159,7 @@ jobs:
           set -eu
           for url in "$DATABASE_URL" "$DATABASE_MIGRATION_URL" "$TEST_DATABASE_URL" "$DATABASE_ADMIN_URL"; do
             case "$url" in
-              postgresql://*@127.0.0.1:5433/fasalytics) ;;
+              postgresql://*@127.0.0.1:55433/fasalytics) ;;
               *) echo "refusing to run: a database URL does not point at the disposable CI database" >&2; exit 1 ;;
             esac
           done

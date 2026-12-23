@@ -35,7 +35,7 @@ Notation: `DEV` is the development database (`fasalytics`, 127.0.0.1:5433, Postg
 4. `node scripts/review-logins.js list` shows each login in its group, its expiry, connection limit (`2`), and configured `statement_timeout`.
 5. Deliver each credential file to its owner by a channel outside this repository; delete the original.
 6. Each person runs the dedicated login self-check from `database/`: `node scripts/review-logins.js verify-login --kind reviewer` (using `DATABASE_REVIEW_URL`) or `node scripts/review-logins.js verify-login --kind approver` (using `DATABASE_APPROVER_URL`). It runs `reviewLoginProblems`, verifies single-group role/prefix conformance, confirms cross-role function calls fail with SQLSTATE `42501`, and prints no secrets.
-7. Post-checks: identity tables still empty; fingerprint of the 28 tables unchanged; `db:verify` passes.
+7. Post-checks: identity tables still empty; fingerprint of the 28 tables unchanged; `db:inspect` shows the expected digests (read-only; `db:verify` refuses non-disposable databases since Milestone 13.3).
 
 **Stop conditions:** any login with an attribute outside the design; a person with two logins; an expiry beyond 90 days.
 **Rollback:** `review-logins.js revoke --person <id> --kind <kind>`, or `revoke-all`.
@@ -70,7 +70,7 @@ Notation: `DEV` is the development database (`fasalytics`, 127.0.0.1:5433, Postg
 
 **Authorization needs:** a design reviewed first (what a reader does with `identity_decision_in_effect`, validity dates, caching, how an API labels a mapped versus an unmapped record, that observations keep their source labels), separate from this runbook.
 
-1. Confirm `DEV` remains at Migration `0008` (with `db:grant-identity` and `db:verify` green).
+1. Confirm `DEV` remains at Migration `0008` (with `db:grant-identity` applied and `db:inspect` unchanged; `db:verify` is disposable-only).
 2. One approver freezes a snapshot and requests activation: `SELECT public.mapping_set_request_activation(set, 'reason')` (returns the 64-char SHA-256 snapshot hash and blocks further `identity_accept` calls into that draft set). To withdraw or refuse a pending request, call `SELECT public.mapping_set_cancel_activation(set, 'reason')`.
 3. A **different, independent approver** (neither creator, activation requester, nor proposer/reviewer/acceptor of any decision in the set) verifies the snapshot and authorizes activation: `SELECT public.mapping_set_activate(set)`. Only one set is active; activation is reversible, and reactivating an inactive set requires a fresh request and independent approver.
 4. Readers use `identity_decision_in_effect` through `interpretInEffect` / `resolveLabel` (read-only, fails closed, honours `valid_from` and `valid_to`).
@@ -83,7 +83,7 @@ Never authorized by any gate: rewriting an observation, a market, a district or 
 - Same 28 tables; the fingerprint of every table except the three identity tables equals the pre-gate fingerprint; the three identity tables equal exactly what the gate should have created.
 - 2,698,327 observations; 4 reference sets and 2,899 rows.
 - `SELECT status, count(*) FROM identity_decision GROUP BY 1` as expected; every audit event names a real person's login.
-- `db:verify` passes; the API health check is ok.
+- `db:inspect` digests are as expected (`db:verify` is disposable-only); the API health check is ok.
 
 ## 7. Access revocation
 

@@ -16,9 +16,10 @@ const BEARER = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/;
  * The token and the uid are never logged by this middleware.
  *
  * @param {import('../auth/firebaseVerifier.js').TokenVerifier | undefined} verifyToken
+ * @param {import('../utils/logger.js').Logger} [logger] Told (code only, never the token) when verification itself fails.
  * @returns {import('express').RequestHandler}
  */
-export function requireAuth(verifyToken) {
+export function requireAuth(verifyToken, logger) {
   const challenge = { 'WWW-Authenticate': 'Bearer' };
   const unauthenticated = () =>
     new HttpError(401, 'UNAUTHENTICATED', 'Sign in to use this feature.', challenge);
@@ -37,6 +38,12 @@ export function requireAuth(verifyToken) {
         identity = await verifyToken(/** @type {string} */ (match[1]));
       } catch (error) {
         if (error instanceof InvalidTokenError) throw unauthenticated();
+        // Firebase or the verifier is failing, not the farmer's credential. Say so once per request, with the error's own
+        // code at most (a message could contain the token).
+        const cause = /** @type {{ cause?: { code?: unknown } }} */ (error ?? {}).cause;
+        logger?.warn('token verification unavailable', {
+          code: typeof cause?.code === 'string' ? cause.code : 'unknown',
+        });
         throw new HttpError(503, 'AUTH_UNAVAILABLE', 'Sign-in is not available on this server.');
       }
       res.locals['auth'] = { uid: identity.uid };

@@ -154,6 +154,7 @@ describe('response checking', () => {
     expect(describeError(new ApiError('timeout', 'x'))).toMatch(/did not answer in time/);
     expect(describeError(new ApiError('http', 'x', { status: 503 }))).toMatch(/problem/);
     expect(describeError(new ApiError('http', 'x', { status: 400 }))).toMatch(/rejected/);
+    expect(describeError(new ApiError('http', 'x', { status: 429 }))).toMatch(/too many requests/i);
     expect(describeError(new ApiError('parse', 'x'))).toMatch(/unexpected format/);
     expect(describeError(new ApiError('invalid_request', 'x'))).toMatch(/not valid/);
     expect(describeError(new ApiError('config', 'x'))).toMatch(/not configured/);

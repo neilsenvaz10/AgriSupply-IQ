@@ -10,18 +10,18 @@
  *  - the application role CANNOT change the schema or touch the migration journal.
  *
  * It leaves no data behind. Exit code 1 if any check fails.
+ *
+ * DISPOSABLE DATABASES ONLY. It tries forbidden statements and rolled-back writes as several roles, so it refuses to run
+ * unless every URL is given explicitly in the environment (no file is read, no fallback) and every connection string in
+ * the environment reaches a database carrying the disposable token. See ./verifyTargets.js. To inspect the development
+ * database, use the read-only `npm run db:inspect` instead.
  */
 
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
-import {
-  DatabaseConfigError,
-  describeTarget,
-  loadDatabaseEnvFile,
-  readDatabaseConfig,
-  redactSecrets,
-} from './config.js';
+import { describeTarget, redactSecrets } from './config.js';
 import { MIGRATIONS_SCHEMA, MIGRATIONS_TABLE } from './migrate.js';
+import { VerifyTargetError, assertVerifiableTargets } from './verifyTargets.js';
 
 /** SQLSTATE for "insufficient_privilege". */
 const INSUFFICIENT_PRIVILEGE = '42501';
@@ -276,6 +276,45 @@ export async function runVerification({ appUrl, migrationUrl, ingestUrl = null }
         `${owned.rows[0].n} owned`,
       );
 
+      // Milestone 13.1: the farmer profile tables are private to the application role. Nobody else (the ingestion
+      // role, the review groups, any other role) may hold any privilege on them, and the application role holds
+      // exactly the privileges below. aclexplode reads the catalog, so any role can run this check.
+      const profileTables = ['farmer_profile', 'farmer_profile_commodity'];
+      const profileAcl = await c.query(
+        `SELECT c.relname, pg_get_userbyid(a.grantee) AS grantee, a.privilege_type
+           FROM pg_class c, LATERAL aclexplode(c.relacl) a
+          WHERE c.relnamespace = 'public'::regnamespace AND c.relname = ANY($1)
+            AND a.grantee <> c.relowner
+          ORDER BY 1, 2, 3`,
+        [profileTables],
+      );
+      const me = (await c.query('SELECT current_user AS u')).rows[0].u;
+      const expectedProfile = {
+        farmer_profile: ['INSERT', 'SELECT', 'UPDATE'],
+        farmer_profile_commodity: ['DELETE', 'INSERT', 'SELECT'],
+      };
+      const strangers = profileAcl.rows.filter((r) => r.grantee !== me);
+      record(
+        'no role except the application role holds any privilege on the farmer profile tables',
+        profileAcl.rows.length > 0 && strangers.length === 0,
+        profileAcl.rows.length === 0
+          ? 'the tables are missing or have no grants (is migration 0009 applied?)'
+          : strangers.length === 0
+            ? 'owner and application role only'
+            : strangers.map((r) => `${r.grantee}:${r.privilege_type} on ${r.relname}`).join(', '),
+      );
+      for (const table of profileTables) {
+        const held = profileAcl.rows
+          .filter((r) => r.relname === table && r.grantee === me)
+          .map((r) => r.privilege_type)
+          .sort();
+        record(
+          `application role has exactly its privileges on ${table}`,
+          JSON.stringify(held) === JSON.stringify(expectedProfile[table]),
+          held.join(', ') || 'none',
+        );
+      }
+
       const seq = await c.query(
         `SELECT has_sequence_privilege(current_user, 'public.ingestion_rejections_id_seq', 'USAGE') AS usage,
                 has_sequence_privilege(current_user, 'public.ingestion_rejections_id_seq', 'UPDATE') AS write`,
@@ -340,6 +379,13 @@ export async function runVerification({ appUrl, migrationUrl, ingestUrl = null }
           ['UPDATE a conflict record', "UPDATE observation_conflicts SET status = 'dismissed'"],
           ['UPDATE the run source or file', 'UPDATE ingestion_runs SET source_id = source_id'],
           ['TRUNCATE a fact table', 'TRUNCATE mandi_observations'],
+          ['read the farmer profiles', 'SELECT 1 FROM farmer_profile'],
+          ['read the followed commodities', 'SELECT 1 FROM farmer_profile_commodity'],
+          [
+            'insert a farmer profile',
+            "INSERT INTO farmer_profile (firebase_uid) VALUES ('verify-nope')",
+          ],
+          ['change a farmer profile', "UPDATE farmer_profile SET firebase_uid = 'verify-nope'"],
           ['change a unit conversion', 'UPDATE measurement_units SET kg_per_unit = 1'],
           [
             'add a measurement unit',
@@ -428,15 +474,13 @@ export async function runVerification({ appUrl, migrationUrl, ingestUrl = null }
 }
 
 async function main() {
-  loadDatabaseEnvFile();
   try {
-    const { appUrl, migrationUrl } = readDatabaseConfig(process.env, {
-      require: ['appUrl', 'migrationUrl'],
-    });
-    if (appUrl === null || migrationUrl === null) return;
-    console.log(`Verifying ${describeTarget(appUrl)} and ${describeTarget(migrationUrl)}\n`);
-
-    const ingestUrl = process.env.DATABASE_INGEST_URL?.trim() || null;
+    // No database/.env here, on purpose: a URL that is not set must be an error, never a silent fallback.
+    const { appUrl, migrationUrl, ingestUrl, notes } = await assertVerifiableTargets(process.env);
+    console.log(`Verifying ${describeTarget(appUrl)} and ${describeTarget(migrationUrl)}`);
+    if (ingestUrl) console.log(`and the ingestion role on ${describeTarget(ingestUrl)}`);
+    for (const note of notes) console.log(`NOTE: ${note}`);
+    console.log('');
     const results = await runVerification({ appUrl, migrationUrl, ingestUrl });
     for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.detail}`);
 
@@ -444,7 +488,7 @@ async function main() {
     console.log(`\n${results.length - failed}/${results.length} checks passed.`);
     if (failed > 0) process.exitCode = 1;
   } catch (error) {
-    if (error instanceof DatabaseConfigError) {
+    if (error instanceof VerifyTargetError) {
       console.error(error.message);
     } else {
       console.error(

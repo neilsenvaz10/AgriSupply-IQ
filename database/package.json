@@ -26,7 +26,8 @@
     "ingest": "node src/ingest/cli.js",
     "db:grant-ingest": "node scripts/grant-ingest-privileges.js",
     "db:grant-identity": "node scripts/grant-identity-privileges.js",
-    "db:load-lgd": "node scripts/load-lgd-reference.js"
+    "db:load-lgd": "node scripts/load-lgd-reference.js",
+    "db:inspect": "node src/inspect.js"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
