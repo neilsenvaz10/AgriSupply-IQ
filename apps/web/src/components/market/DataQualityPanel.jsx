@@ -221,8 +221,19 @@ export function DataQualityPanel({ coverage, states }) {
                             </p>
                             <p>
                               {s.files
-                                .map((f) => `${f.file_name} (SHA-256 ${f.sha256.slice(0, 12)}…)`)
-                                .join(', ')}
+                                .map((f) => {
+                                  const parts = [
+                                    `${f.file_name} (SHA-256 ${f.sha256.slice(0, 12)}…)`,
+                                  ];
+                                  if (f.dataset_version) parts.push(`version ${f.dataset_version}`);
+                                  if (f.reported_period_start && f.reported_period_end) {
+                                    parts.push(
+                                      `period ${formatDate(f.reported_period_start)} to ${formatDate(f.reported_period_end)}`,
+                                    );
+                                  }
+                                  return parts.join(' · ');
+                                })
+                                .join('; ')}
                             </p>
                             <p>
                               {formatCount(s.observations.count)} observations from{' '}

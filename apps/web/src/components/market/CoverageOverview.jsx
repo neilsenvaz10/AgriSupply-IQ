@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { DataState } from '../ui/DataState';
 import { Card, SkeletonCard } from '../ui/primitives';
 import { formatCount, formatDate, formatMonth } from '../../services/agri/format';
-import { HistoricalBadge } from './historical';
+import { FreshnessBadge } from './historical';
 
 /**
  * Plain-language summary of available historical datasets, geographic scope, date spans, and what
@@ -36,7 +36,10 @@ export function CoverageOverview({ coverageState, statesState, mandiCommodities 
             unavailable.
           </p>
         </div>
-        <HistoricalBadge>Historical files · not live</HistoricalBadge>
+        <FreshnessBadge
+          freshness={coverageState.data?.coverage?.freshness}
+          fallback="Historical files · not live"
+        />
       </div>
 
       <DataState
@@ -80,6 +83,9 @@ export function CoverageOverview({ coverageState, statesState, mandiCommodities 
                     {formatCount(g.mandi_daily.markets)} mandis in{' '}
                     {formatCount(g.mandi_daily.states)} states/UTs. Units: INR/quintal (assumed from
                     documentation).
+                    {cov.freshness?.has_verified_api_updates
+                      ? ` Archive ends ${formatDate(cov.freshness.historical_last_date)}; OGD API updates reach ${formatDate(cov.freshness.api_last_date)}.`
+                      : ''}
                   </p>
                 </article>
 

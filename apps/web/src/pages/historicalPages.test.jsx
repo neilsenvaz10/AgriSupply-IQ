@@ -516,6 +516,103 @@ describe('Dashboard (historical mandi prices)', () => {
     expect(callsTo(fetchImpl, '/api/v1/geography/unresolved')).toHaveLength(0);
     expect(screen.getByText('Data quality and coverage')).toBeInTheDocument();
   });
+
+  it('presents OGD daily-batch freshness clearly alongside historical records without claiming live rates', async () => {
+    const freshness = {
+      tier: 'fresh_api_updates',
+      is_live: false,
+      has_verified_api_updates: true,
+      has_fresh_updates: true,
+      stale_after_days: 7,
+      historical_last_date: '2025-06-11',
+      api_last_date: '2026-12-22',
+      api_age_days: 0,
+      last_api_import_at: '2026-12-22T11:40:52.230Z',
+    };
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/coverage': () => ({
+          body: {
+            data: {
+              ...COVERAGE,
+              freshness,
+              granularities: {
+                ...COVERAGE.granularities,
+                mandi_daily: {
+                  ...COVERAGE.granularities.mandi_daily,
+                  observations: 214,
+                  last_date: '2026-12-22',
+                },
+              },
+            },
+            meta: { ...META, granularity: 'coverage', freshness },
+          },
+        }),
+        '/api/v1/mandi-prices/summary': () => ({
+          body: summaryBody({
+            summary: {
+              observation_count: 94,
+              market_count: 93,
+              avg_modal_price: 3848.3,
+              min_price: 700,
+              max_price: 6500,
+              first_observed_date: '2026-12-22',
+              last_observed_date: '2026-12-22',
+              sources: [
+                {
+                  code: 'ogd_mandi_daily_prices_api',
+                  name: 'data.gov.in Current Daily Price',
+                },
+              ],
+            },
+            meta: { ...META, granularity: 'mandi_daily', freshness },
+          }),
+        }),
+        '/api/v1/mandi-prices': () => ({
+          body: listBody(
+            [
+              observation(301, MARKETS[0], {
+                observed_date: '2026-12-22',
+                provenance: {
+                  source_code: 'ogd_mandi_daily_prices_api',
+                  source_file_id: id(901),
+                  ingestion_run_id: id(902),
+                  source_row_number: 4,
+                  is_historical_snapshot: false,
+                  is_synthetic: false,
+                  quality_status: 'accepted',
+                  quality_flags: [],
+                },
+              }),
+              observation(302, MARKETS[1], { observed_date: '2025-06-11' }),
+            ],
+            { limit: 100, meta: { ...META, granularity: 'mandi_daily' } },
+          ),
+        }),
+      }),
+    );
+
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
+
+    const main = screen.getByRole('main');
+    expect(main.textContent).toMatch(/Historical snapshot · is_live: false/);
+    expect(
+      screen.getAllByText(/OGD daily updates · latest 22 Dec 2026 · not live/i).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(main.textContent).toMatch(/Historical \+ OGD daily batch date \(not live\)/);
+    expect(main.textContent).not.toMatch(/Historical archive data only/);
+    expect(main.textContent).toMatch(
+      /Archive ends 11 Jun 2025; OGD API updates reach 22 Dec 2026\./,
+    );
+
+    const apiCard = up(screen.getByText('Synthetic Mandi A', { selector: 'h3' }), 'article');
+    expect(apiCard.textContent).toMatch(
+      /Source: ogd_mandi_daily_prices_api · batch row 4 · official government API daily batch, not a live price/,
+    );
+    const histCard = up(screen.getByText('Synthetic Mandi B', { selector: 'h3' }), 'article');
+    expect(histCard.textContent).toMatch(/historical record, not a live price/);
+  });
 });
 
 describe('Market Explorer (historical mandi prices)', () => {
@@ -971,7 +1068,7 @@ describe('historical data integrity across the integrated pages', () => {
   });
 
   it('invents no values when the API is unreachable: every integrated page shows an error, not data', async () => {
-    for (const path of ['/dashboard', '/markets', '/commodities']) {
+    for (const path of ['/dashboard', '/markets', '/commodities', '/forecast']) {
       const { unmount } = renderApp(path); // default fetch rejects (network failure)
       const alerts = await screen.findAllByRole('alert');
       expect(alerts.length).toBeGreaterThan(0);
@@ -983,7 +1080,7 @@ describe('historical data integrity across the integrated pages', () => {
 
   it('keeps the data-free pages free of API calls and fabricated figures', async () => {
     const fetchImpl = mockFetch(healthyHandlers());
-    renderApp('/forecast', { fetchImpl });
+    renderApp('/allocate', { fetchImpl });
     await screen.findByRole('main');
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(screen.getByRole('main').textContent).not.toMatch(/₹\s?\d/);
@@ -991,7 +1088,7 @@ describe('historical data integrity across the integrated pages', () => {
 });
 
 describe('responsive navigation regression on the integrated pages', () => {
-  it.each(['/dashboard', '/markets', '/commodities'])(
+  it.each(['/dashboard', '/markets', '/commodities', '/forecast'])(
     '%s keeps the sidebar, the five-tab mobile bar and the menu button',
     async (path) => {
       renderApp(path, { fetchImpl: mockFetch(healthyHandlers()) });
@@ -1032,7 +1129,7 @@ describe('first-time user experience clarity (Milestone 10.5)', () => {
     expect(within(rail).getByRole('link', { name: 'Commodities' }).textContent).not.toMatch(
       /Preview/,
     );
-    expect(within(rail).getByRole('link', { name: /Price Forecasting/i }).textContent).toMatch(
+    expect(within(rail).getByRole('link', { name: /Price Forecasting/i }).textContent).not.toMatch(
       /Preview/,
     );
     expect(within(rail).getByRole('link', { name: /Compare Mandis/i }).textContent).toMatch(

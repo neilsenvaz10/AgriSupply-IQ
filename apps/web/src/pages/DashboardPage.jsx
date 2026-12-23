@@ -4,6 +4,7 @@ import { DataQualityPanel } from '../components/market/DataQualityPanel';
 import {
   Chip,
   DistrictLine,
+  FreshnessBadge,
   HistoricalBadge,
   LoadMore,
   MandiObservationCard,
@@ -119,6 +120,7 @@ export function DashboardPage() {
   const commodity = mandiCommodities.find((c) => c.id === commodityId) ?? null;
 
   const cov = coverage.status === 'ready' ? coverage.data.coverage : null;
+  const hasVerifiedApiUpdates = Boolean(cov?.freshness?.has_verified_api_updates);
   const datasetLast = cov?.granularities.mandi_daily.last_date ?? null;
   const commodityLast = commodity?.coverage.mandi_daily.last_date ?? null;
   const windowEnd = commodityLast ?? datasetLast;
@@ -147,6 +149,9 @@ export function DashboardPage() {
           ? `Select a valid date window (from <= to, at most ${MAX_RANGE_DAYS} days).`
           : 'Waiting for commodity coverage metadata.',
     },
+  );
+  const summaryHasApiUpdates = Boolean(
+    summaryQuery.data?.meta?.freshness?.has_verified_api_updates,
   );
 
   const observations = useMandiObservations(
@@ -268,13 +273,15 @@ export function DashboardPage() {
           </div>
         </div>
         <p className="font-body-sm text-body-sm text-on-surface-variant">
-          Check past daily crop prices across Indian mandis. Historical archive data only — not
-          today’s live market rates, forecasts, or trading recommendations.
+          {hasVerifiedApiUpdates
+            ? 'Check daily crop prices across Indian mandis from historical archive files and official data.gov.in daily batches — delayed daily reports over unverified markets, not live exchange rates, forecasts, or trading recommendations.'
+            : 'Check past daily crop prices across Indian mandis. Historical archive data only — not today’s live market rates, forecasts, or trading recommendations.'}
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-space-xs">
           <HistoricalBadge>
             {`Historical snapshot · is_live: ${String(summaryQuery.data?.meta?.is_live ?? false)}`}
           </HistoricalBadge>
+          {hasVerifiedApiUpdates ? <FreshnessBadge freshness={cov.freshness} /> : null}
         </div>
       </div>
 
@@ -559,7 +566,9 @@ export function DashboardPage() {
                       {formatDate(summary.last_observed_date)}
                     </p>
                     <p className="font-label-xs text-label-xs font-semibold text-on-surface">
-                      Historical archive date (not live)
+                      {summaryHasApiUpdates
+                        ? 'Historical + OGD daily batch date (not live)'
+                        : 'Historical archive date (not live)'}
                     </p>
                     <p className="font-label-xs text-label-xs text-on-surface-variant">
                       {summary.first_observed_date
@@ -824,8 +833,9 @@ export function DashboardPage() {
           <HistoricalBadge>Mandi-level · provenance preserved</HistoricalBadge>
         </div>
         <p className="font-label-xs text-label-xs text-on-surface-variant">
-          Every row displays its market verification status, district resolution status, and unit
-          basis as stored in the historical archive.
+          {hasVerifiedApiUpdates
+            ? 'Every row distinguishes historical archive files from official government API batches, alongside market verification status, district resolution status, and unit basis.'
+            : 'Every row displays its market verification status, district resolution status, and unit basis as stored in the historical archive.'}
         </p>
 
         <DataState
@@ -875,9 +885,20 @@ export function DashboardPage() {
         </h2>
         <ul className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 font-body-sm text-body-sm text-on-surface-variant">
           <li className="rounded-xl bg-surface-container-low p-space-sm">
-            <strong className="text-on-surface">Historical snapshot, not live:</strong> All
-            endpoints return historical archive files (<code>meta.is_live = false</code>). No live
-            mandi feed, forecast, or advisory engine is active.
+            {hasVerifiedApiUpdates ? (
+              <>
+                <strong className="text-on-surface">Historical + batch records, not live:</strong>{' '}
+                Endpoints serve historical archive files and official data.gov.in daily batches (
+                <code>meta.is_live = false</code>) — never live exchange quotes, forecasts, or
+                advisory recommendations.
+              </>
+            ) : (
+              <>
+                <strong className="text-on-surface">Historical snapshot, not live:</strong> All
+                endpoints return historical archive files (<code>meta.is_live = false</code>). No
+                live mandi feed, forecast, or advisory engine is active.
+              </>
+            )}
           </li>
           <li className="rounded-xl bg-surface-container-low p-space-sm">
             <strong className="text-on-surface">District resolution &amp; verification:</strong>{' '}

@@ -25,6 +25,32 @@ export function HistoricalBadge({ children = 'Historical data · not live' }) {
   );
 }
 
+/**
+ * Pill distinguishing historical-archive-only vs stale API cache vs recent OGD daily updates,
+ * never claiming unverified or delayed records are live market prices.
+ *
+ * @param {{ freshness?: { tier?: string, api_last_date?: string | null, last_api_import_at?: string | null } | null, fallback?: string }} props
+ */
+export function FreshnessBadge({ freshness, fallback = 'Historical files · not live' }) {
+  if (!freshness || freshness.tier === 'historical_archive_only') {
+    return <HistoricalBadge>{fallback}</HistoricalBadge>;
+  }
+  if (freshness.tier === 'fresh_api_updates') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-primary-fixed px-2.5 py-1 font-label-xs text-label-xs font-bold uppercase tracking-wide text-on-primary-fixed">
+        <MaterialIcon name="sync" className="text-[14px]" />
+        OGD daily updates · latest {formatDate(freshness.api_last_date)} · not live
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-tertiary-fixed px-2.5 py-1 font-label-xs text-label-xs font-bold uppercase tracking-wide text-on-tertiary-fixed-variant">
+      <MaterialIcon name="schedule" className="text-[14px]" />
+      Stale OGD cache · latest {formatDate(freshness.api_last_date)} · not live
+    </span>
+  );
+}
+
 /** Small neutral chip. */
 export function Chip({ icon = '', children, tone = 'neutral' }) {
   const tones = {
@@ -131,8 +157,12 @@ export function MandiObservationCard({ row }) {
         </span>
       </div>
       <p className="font-label-xs text-label-xs text-outline">
-        Source: {row.provenance.source_code} · file row {row.provenance.source_row_number} ·
-        historical record, not a live price
+        Source: {row.provenance.source_code} ·{' '}
+        {row.provenance.is_historical_snapshot === false ? 'batch' : 'file'} row{' '}
+        {row.provenance.source_row_number} ·{' '}
+        {row.provenance.is_historical_snapshot === false
+          ? 'official government API daily batch, not a live price'
+          : 'historical record, not a live price'}
       </p>
     </article>
   );
@@ -177,7 +207,7 @@ export function LoadMore({ pager, noun, align = 'center' }) {
  * @param {{ points: Array<{ id: string, date: string, value: number }>, unitLabel: string }} props
  */
 export function PriceSeriesChart({ points, unitLabel }) {
-  const [selectedId, setSelectedId] = useState(/** @type {string | null} */ (null));
+  const [selectedId, setSelectedId] = useState(/** @type {() => string | null} */ (() => null));
   if (points.length === 0) return null;
   const sorted = [...points].sort((a, b) => a.date.localeCompare(b.date));
   const t0 = Date.parse(`${sorted[0].date}T00:00:00Z`);
@@ -488,8 +518,12 @@ export function LatestObservationCard({ row, referenceDate }) {
         </span>
       </div>
       <p className="font-label-xs text-label-xs text-outline">
-        Source: {row.provenance.source_code} · file row {row.provenance.source_row_number} ·
-        historical record, not a live price
+        Source: {row.provenance.source_code} ·{' '}
+        {row.provenance.is_historical_snapshot === false ? 'batch' : 'file'} row{' '}
+        {row.provenance.source_row_number} ·{' '}
+        {row.provenance.is_historical_snapshot === false
+          ? 'official government API daily batch, not a live price'
+          : 'historical record, not a live price'}
       </p>
     </article>
   );
