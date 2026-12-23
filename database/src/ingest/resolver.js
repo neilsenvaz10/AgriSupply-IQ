@@ -89,6 +89,8 @@ export class Resolver {
         m.id,
       ]),
     );
+    /** @type {Map<string, { id: string, stateId: string, districtId: string | null, normalized: string, disambiguator: string }>} */
+    this.marketsById = new Map((init.markets ?? []).map((m) => [m.id, m]));
     /** @type {Map<string, string>} */
     this.wpiSeries = new Map((init.wpiSeries ?? []).map((s) => [s.normalized, s.id]));
     /** @type {Map<string, AliasEntry>} */
@@ -119,6 +121,33 @@ export class Resolver {
     for (const fn of this.undo.reverse()) fn();
     this.pending = newPending();
     this.undo = [];
+  }
+
+  /** Captures mutable batch state so a single rejected record can revert speculative alias queues. */
+  savepoint() {
+    return {
+      undo: this.undo.length,
+      commodities: this.pending.commodities.length,
+      varieties: this.pending.varieties.length,
+      markets: this.pending.markets.length,
+      wpiSeries: this.pending.wpiSeries.length,
+      aliases: this.pending.aliases.length,
+      created: { ...this.created },
+    };
+  }
+
+  /** @param {ReturnType<Resolver['savepoint']>} sp */
+  rollbackTo(sp) {
+    while (this.undo.length > sp.undo) {
+      const fn = this.undo.pop();
+      if (fn) fn();
+    }
+    this.pending.commodities.length = sp.commodities;
+    this.pending.varieties.length = sp.varieties;
+    this.pending.markets.length = sp.markets;
+    this.pending.wpiSeries.length = sp.wpiSeries;
+    this.pending.aliases.length = sp.aliases;
+    this.created = { ...sp.created };
   }
 
   /** @template K, V @param {Map<K, V>} map @param {K} key @param {V} value */
@@ -290,7 +319,195 @@ export class Resolver {
     return marketId;
   }
 
+  /**
+   * Resolves ONLY against already-known market aliases or exact canonical market identities in the
+   * database without creating new market rows. Never merges markets across districts or on fuzzy
+   * name similarity.
+   *
+   * @param {{ stateId: string }} state
+   * @param {{ districtId: string | null }} district
+   * @param {{ state: string, district: string, market: string }} labels
+   * @returns {{ status: AliasStatus, marketId: string | null, note: string }}
+   */
+  existingMarket(state, district, labels) {
+    const stateNorm = normalizeLabel(labels.state);
+    const districtNorm = normalizeLabel(labels.district);
+    const marketNorm = normalizeLabel(labels.market);
+    const aliasKey = `market|${stateNorm}|${districtNorm}|${marketNorm}`;
+    const known = this.aliases.get(`market_aliases|${aliasKey}`);
+    if (known) {
+      if (known.status === 'resolved' && known.entityId) {
+        return { status: 'resolved', marketId: known.entityId, note: 'known market alias' };
+      }
+      return {
+        status: known.status,
+        marketId: null,
+        note: `market alias status is ${known.status}`,
+      };
+    }
+
+    const decision = this.#decision('market', `${stateNorm}|${districtNorm}|${marketNorm}`);
+    if (decision) {
+      if (decision.status !== 'resolved') {
+        return { status: decision.status, marketId: null, note: decision.note };
+      }
+      const targetRef = decision.entityId;
+      /** @type {{ id: string, stateId: string, districtId: string | null, normalized: string, disambiguator: string } | undefined} */
+      let target;
+      if (targetRef && targetRef.includes('|')) {
+        const parts = targetRef.split('|');
+        const tStateNorm = parts.length === 3 ? normalizeLabel(parts[0]) : '';
+        const tDistNorm = parts.length === 3 ? normalizeLabel(parts[1]) : '';
+        const tMarketNorm = parts.length === 3 ? normalizeLabel(parts[2]) : '';
+        if (!tStateNorm || !tDistNorm || !tMarketNorm) {
+          return {
+            status: 'unresolved',
+            marketId: null,
+            note: 'decision target must name canonical "state|district|market"',
+          };
+        }
+        const targetState =
+          this.statesByNorm.get(tStateNorm) ?? this.statesByLgd.get(parts[0].trim());
+        if (!targetState || targetState.id !== state.stateId) {
+          return {
+            status: 'unresolved',
+            marketId: null,
+            note: 'decision target belongs to a different state than the resolved source state',
+          };
+        }
+        const targetDistrict =
+          this.districtsByState.get(targetState.id)?.get(tDistNorm) ??
+          this.districtsByLgd.get(parts[1].trim());
+        if (
+          !targetDistrict ||
+          targetDistrict.stateId !== state.stateId ||
+          !district.districtId ||
+          targetDistrict.id !== district.districtId
+        ) {
+          return {
+            status: 'unresolved',
+            marketId: null,
+            note: 'decision target belongs to a different district than the resolved source district',
+          };
+        }
+        const canonicalId =
+          this.markets.get(`${targetState.id}|${targetDistrict.id}|${tMarketNorm}|`) ?? null;
+        if (!canonicalId) {
+          return {
+            status: 'unresolved',
+            marketId: null,
+            note: `decision names canonical market "${targetRef}", which is not in the loaded registry`,
+          };
+        }
+        target = this.marketsById.get(canonicalId);
+      } else {
+        target = targetRef ? this.marketsById.get(targetRef) : undefined;
+      }
+      if (!target) {
+        return {
+          status: 'unresolved',
+          marketId: null,
+          note: `decision names market id ${decision.entityId}, which is not in the loaded registry`,
+        };
+      }
+      if (target.stateId !== state.stateId) {
+        return {
+          status: 'unresolved',
+          marketId: null,
+          note: 'decision target belongs to a different state than the resolved source state',
+        };
+      }
+      const expectedDisambiguator = district.districtId ? '' : `src-district:${districtNorm}`;
+      const districtMatches = district.districtId
+        ? target.districtId === district.districtId
+        : target.districtId === null && target.disambiguator === expectedDisambiguator;
+      if (!districtMatches) {
+        return {
+          status: 'unresolved',
+          marketId: null,
+          note: 'decision target belongs to a different district than the resolved source district',
+        };
+      }
+      this.#addAlias('market_aliases', aliasKey, {
+        label: labels.market.trim(),
+        context: `${labels.state.trim()}|${labels.district.trim()}`,
+        entityColumn: 'market_id',
+        entityId: target.id,
+        status: 'resolved',
+        note: decision.note,
+      });
+      return { status: 'resolved', marketId: target.id, note: decision.note };
+    }
+
+    const norm = marketNorm;
+    const disambiguator = district.districtId ? '' : `src-district:${districtNorm}`;
+    const identity = `${state.stateId}|${district.districtId ?? ''}|${norm}|${disambiguator}`;
+    const existingId = this.markets.get(identity) ?? null;
+    if (existingId) {
+      this.#addAlias('market_aliases', aliasKey, {
+        label: labels.market.trim(),
+        context: `${labels.state.trim()}|${labels.district.trim()}`,
+        entityColumn: 'market_id',
+        entityId: existingId,
+        status: 'resolved',
+        note: 'exact identity match to an existing market',
+      });
+      return { status: 'resolved', marketId: existingId, note: 'exact identity match' };
+    }
+    return {
+      status: 'unresolved',
+      marketId: null,
+      note: 'no exact match among existing markets for this source',
+    };
+  }
+
   // ---------------------------------------------------------------- commodities and varieties
+
+  /**
+   * Resolves ONLY against already-known commodities or reviewed commodity aliases without auto-creating
+   * new commodity rows.
+   *
+   * @param {string} label Commodity label exactly as the source wrote it.
+   * @returns {{ status: AliasStatus, commodityId: string | null, note: string }}
+   */
+  existingCommodity(label) {
+    const norm = normalizeLabel(label);
+    const key = `commodity|${norm}`;
+    const known = this.aliases.get(`commodity_aliases|${key}`);
+    if (known) {
+      if (known.status === 'resolved' && known.entityId) {
+        return { status: 'resolved', commodityId: known.entityId, note: 'known commodity alias' };
+      }
+      return {
+        status: known.status,
+        commodityId: null,
+        note: `commodity alias status is ${known.status}`,
+      };
+    }
+
+    const decision = this.#decision('commodity', norm);
+    if (decision && decision.status !== 'resolved') {
+      return { status: decision.status, commodityId: null, note: decision.note };
+    }
+
+    const id = this.commodities.get(norm) ?? null;
+    if (id) {
+      this.#addAlias('commodity_aliases', key, {
+        label: label.trim(),
+        context: null,
+        entityColumn: 'commodity_id',
+        entityId: id,
+        status: 'resolved',
+        note: 'exact normalised match to an existing commodity',
+      });
+      return { status: 'resolved', commodityId: id, note: 'exact normalised match' };
+    }
+    return {
+      status: 'unresolved',
+      commodityId: null,
+      note: 'no exact match among existing registered commodities',
+    };
+  }
 
   /**
    * @param {string} label Commodity label exactly as the source wrote it.

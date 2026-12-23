@@ -30,6 +30,7 @@ export const IMPORTER_VERSION = '2.2.1';
  * @typedef {object} AdapterItem
  * @property {{ reason: string, detail: string | null, raw: Record<string, unknown> } | undefined} [reject]
  * @property {{
+ *   isHistoricalSnapshot?: boolean,
  *   row: Record<string, unknown>,
  *   keyFields: unknown[],
  *   fingerprintFields: unknown[],
@@ -39,6 +40,8 @@ export const IMPORTER_VERSION = '2.2.1';
  * @typedef {object} Adapter
  * @property {string} dataset
  * @property {string} factType
+ * @property {boolean} [isHistoricalSnapshot]
+ * @property {{ datasetVersion?: string | null, reportedPeriodStart?: string | null, reportedPeriodEnd?: string | null }} [fileMetadata]
  * @property {{ code: string, name: string, sourceType: string, publisher: string | null, description: string, endpointReference: string | null }} source
  * @property {Array<{ code: string, statement: string, evidenceReference: string }>} assumptions
  * @property {(header: string[]) => void} validateHeader Throws when the file is not this dataset.
@@ -210,7 +213,7 @@ export async function runIngestion(options) {
             source_record_key: sha256(JSON.stringify(f.keyFields)),
             source_row_number: item.recordNumber,
             record_fingerprint: fingerprint(f.fingerprintFields),
-            is_historical_snapshot: true,
+            is_historical_snapshot: f.isHistoricalSnapshot ?? adapter.isHistoricalSnapshot ?? true,
             quality_status: f.qualityFlags.length ? 'flagged' : 'accepted',
             quality_flags: f.qualityFlags.join(','),
             ...f.row,
@@ -394,10 +397,19 @@ async function setupRun(client, adapter, filePath, fileSha, resume) {
       [sourceId, a.code, a.statement, a.evidenceReference],
     );
   }
+  const fileMeta = adapter.fileMetadata ?? {};
   await client.query(
-    `INSERT INTO source_files (source_id, file_name, file_sha256, size_bytes)
-     VALUES ($1, $2, $3, $4) ON CONFLICT (source_id, file_sha256) DO NOTHING`,
-    [sourceId, basename(filePath), fileSha, statSync(filePath).size],
+    `INSERT INTO source_files (source_id, file_name, file_sha256, size_bytes, dataset_version, reported_period_start, reported_period_end)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (source_id, file_sha256) DO NOTHING`,
+    [
+      sourceId,
+      basename(filePath),
+      fileSha,
+      statSync(filePath).size,
+      fileMeta.datasetVersion ?? null,
+      fileMeta.reportedPeriodStart ?? null,
+      fileMeta.reportedPeriodEnd ?? null,
+    ],
   );
   const fileId = (
     await client.query('SELECT id FROM source_files WHERE source_id = $1 AND file_sha256 = $2', [

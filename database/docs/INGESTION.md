@@ -228,3 +228,19 @@ unit basis, "historical snapshot"):
 3. Read-only Express endpoints and the first real Dashboard/Explorer data wiring.
 4. Approval-gated import into the development database (apply migrations 0003-0004, create the ingestion
    role, `registry:load`, then `import`).
+
+## 11. Regular `data.gov.in` (OGD) Daily Mandi Price Sync (Milestone 12.4)
+
+FASALYTICS includes a fail-closed official OGD synchronization path (`ogd:sync` in `src/ingest/cli.js`, implemented in `ogdClient.js`, `adapters/ogdMandi.js`, and `ogdSync.js`) that feeds daily mandi observations through the existing ingestion framework without modifying or overwriting any historical snapshot records (`mandi_daily_prices_historical`).
+
+### Source and credentials
+
+- **Official resource**: `https://api.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070` ("Current Daily Price of Various Commodities from Various Markets (Mandi)", MoAFW, Government Open Data Licence - India). Secondary resource UUID `35985678-0d79-46b4-9ed6-6f13308a1d24` is supported via `--resource-id`.
+- **Credential rule**: `DATA_GOV_IN_API_KEY` must be configured in the local environment only (`process.env`). There is deliberately no CLI flag for keys, `data_sources.endpoint_reference` never includes query parameters, redirects (`3xx`) are rejected, and all error paths redact `api-key=` / secret substrings. If `DATA_GOV_IN_API_KEY` is missing, `ogd:sync` fails closed before opening any database connection.
+
+### Isolation, provenance, and freshness distinction
+
+- OGD rows register under a distinct source (`code = 'ogd_mandi_daily_prices_api'`, `source_type = 'government_api'`) and store `is_historical_snapshot = false`, preserving historical CSV rows (`is_historical_snapshot = true`) untouched.
+- Each fetched payload is serialized deterministically as an immutable snapshot with SHA-256 (`source_files.file_sha256`), publication timestamp (`source_files.dataset_version`), observed period bounds (`reported_period_start`, `reported_period_end`), and import run timing (`ingestion_runs.started_at` / `finished_at`).
+- Exact-match safeguards apply by default: states, districts, registered supported commodities (default `Potato,Onion,Wheat,Tomato,Rice`), and existing exact `(state, district, market)` identities resolve strictly without fuzzy matching; unknown/unsupported commodities, unmapped entities, unsupported units, invalid `DD/MM/YYYY` or future dates, and non-positive/misordered prices are quarantined in `ingestion_rejections`. Re-imports count exact duplicates idempotently, and same-source value changes record in `observation_conflicts`.
+- The Express API (`classifyMandiFreshness` on `/api/v1/coverage`, `/api/v1/sources`, `/api/v1/mandi-prices/summary`) and React UI (`FreshnessBadge`, `CoverageOverview`, `DataQualityPanel`, `MandiObservationCard`) distinguish `historical_archive_only`, `stale_api_updates`, and `fresh_api_updates` (`api_last_date` within 7 days of UTC today) without ever marking delayed daily reports or unverified markets as `is_live: true`.

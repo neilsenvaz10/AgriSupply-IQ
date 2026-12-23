@@ -89,6 +89,28 @@ export function parseIsoDate(cell) {
   return isRealDate(Number(m[1]), Number(m[2]), Number(m[3])) ? m[0] : null;
 }
 
+/**
+ * `D/M/YYYY` or `DD/MM/YYYY` (day first, used by India OGD / AGMARKNET `arrival_date`) to
+ * `YYYY-MM-DD`, or null when the text is not a real calendar date.
+ *
+ * @param {string | undefined} cell
+ */
+export function parseDayFirstDate(cell) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec((cell ?? '').trim());
+  if (!m) return null;
+  const [day, month, year] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return isRealDate(year, month, day) ? `${pad(year, 4)}-${pad(month)}-${pad(day)}` : null;
+}
+
+/**
+ * Parses explicit OGD observation dates (`DD/MM/YYYY` or unambiguous `YYYY-MM-DD`).
+ *
+ * @param {string | undefined} cell
+ */
+export function parseOgdDate(cell) {
+  return parseIsoDate(cell) ?? parseDayFirstDate(cell);
+}
+
 const MONTHS = [
   'january',
   'february',
@@ -121,6 +143,8 @@ export function* chunk(items, size) {
 export function sanitizeMessage(message, maxLength = 500) {
   return String(message)
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+(?::[^/\s@]*)?@/gi, '$1[redacted]@')
+    .replace(/([?&](?:api[-_]?key|apikey|token|secret|passwd|password)=)[^&\s]+/gi, '$1[redacted]')
+    .replace(/(\b(?:api[-_]?key|token|secret)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]')
     .replace(/password[^\s,;]*/gi, 'password [redacted]')
     .slice(0, maxLength);
 }

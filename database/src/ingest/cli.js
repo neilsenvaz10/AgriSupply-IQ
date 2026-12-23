@@ -8,6 +8,7 @@
  *   registry:validate  verify the reference set (checksums, structure) and the alias decision files
  *   registry:load      load states/UTs and districts            (dry-run unless --write)
  *   import             import datasets D, C, A, B               (dry-run unless --write)
+ *   ogd:sync           fetch official data.gov.in daily mandi prices (requires DATA_GOV_IN_API_KEY env, dry-run unless --write)
  *   report             write the quality and alias reports from the database (read-only)
  *
  * SAFETY
@@ -29,6 +30,8 @@ import { parseArgs, parseEnv } from 'node:util';
 import pg from 'pg';
 import { DATASETS, DATASET_ORDER } from './adapters/index.js';
 import { runIngestion } from './framework.js';
+import { DEFAULT_OGD_RESOURCE_ID, cleanOgdEndpointReference, readOgdApiKey } from './ogdClient.js';
+import { formatOgdDiagnostics, loadOgdDryRunResolver, syncOgdMandiPrices } from './ogdSync.js';
 import { loadDecisions, decisionsForSource } from './registry/decisions.js';
 import { readReferenceSet } from './registry/lgd.js';
 import { loadReferenceSet } from './registry/load.js';
@@ -54,6 +57,17 @@ const OPTIONS = /** @type {const} */ ({
   out: { type: 'string' },
   'url-env': { type: 'string' },
   'allow-development-target': { type: 'boolean', default: false },
+  'resource-id': { type: 'string' },
+  state: { type: 'string' },
+  commodity: { type: 'string' },
+  market: { type: 'string' },
+  'arrival-date': { type: 'string' },
+  offset: { type: 'string' },
+  'max-pages': { type: 'string' },
+  commodities: { type: 'string' },
+  'all-commodities': { type: 'boolean', default: false },
+  'allow-new-markets': { type: 'boolean', default: false },
+  'snapshot-dir': { type: 'string' },
   json: { type: 'boolean', default: false },
   help: { type: 'boolean', default: false },
 });
@@ -294,6 +308,109 @@ export async function main(argv) {
       await pool?.end();
     }
     return exit;
+  }
+
+  if (command === 'ogd:sync') {
+    readOgdApiKey(process.env);
+    const resourceId = values['resource-id'] ?? DEFAULT_OGD_RESOURCE_ID;
+    const endpointReference = cleanOgdEndpointReference(resourceId);
+    const write = Boolean(values.write);
+    const decisions = await loadDecisions(DECISIONS_DIR);
+    const sourceDecisions = decisionsForSource(decisions, 'ogd_mandi_daily_prices_api');
+    const supportedCommodities = values['all-commodities']
+      ? null
+      : (values.commodities ?? 'Potato,Onion,Wheat,Tomato,Rice')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+
+    let pool = null;
+    /** @type {Awaited<ReturnType<typeof loadOgdDryRunResolver>> | null} */
+    let dryRunResolution = null;
+    if (write) {
+      const { name, url } = targetUrl(values);
+      const target = describeTarget(url);
+      await confirmWrite(
+        values,
+        [
+          `operation: ogd:sync (${endpointReference})`,
+          `database: ${target.host}:${target.port}/${target.database} as role ${target.role} (from ${name})`,
+          `supported commodities: ${supportedCommodities ? supportedCommodities.join(', ') : 'all existing registered commodities'}`,
+          `allow new unverified markets: ${Boolean(values['allow-new-markets'])}`,
+        ],
+        target,
+      );
+      pool = new pg.Pool({ connectionString: url, max: 3 });
+    } else {
+      dryRunResolution = await loadOgdDryRunResolver({
+        env: process.env,
+        databaseDir: DATABASE_DIR,
+        ...(values['url-env'] ? { urlEnv: values['url-env'] } : {}),
+        referenceDir,
+        decisions: sourceDecisions,
+      });
+      if (dryRunResolution.mode === 'database_read_only' && dryRunResolution.target) {
+        const t = dryRunResolution.target;
+        const c = dryRunResolution.counts;
+        console.log(
+          `DRY RUN: no database writes (read-only lookup on ${t.host}:${t.port}/${t.database} as role ${t.role}; ${c.states} states, ${c.districts} districts, ${c.commodities} commodities, ${c.markets} existing markets). Add --write to persist verified OGD batches.`,
+        );
+      } else {
+        console.warn(`DRY RUN WARNING: ${dryRunResolution.warning}`);
+      }
+    }
+
+    try {
+      const result = await syncOgdMandiPrices({
+        mode: write ? 'write' : 'dry-run',
+        ...(pool ? { pool } : {}),
+        ...(dryRunResolution ? { dryRunResolver: () => dryRunResolution.resolver } : {}),
+        decisions: sourceDecisions,
+        resourceId,
+        ...(values.limit ? { limit: Number(values.limit) } : {}),
+        ...(values.offset ? { offset: Number(values.offset) } : {}),
+        ...(values['max-pages'] ? { maxPages: Number(values['max-pages']) } : {}),
+        ...(values['batch-size'] ? { batchSize: Number(values['batch-size']) } : {}),
+        ...(values['snapshot-dir'] ? { snapshotDir: values['snapshot-dir'] } : {}),
+        supportedCommodities,
+        allowNewMarkets: Boolean(values['allow-new-markets']),
+        filters: {
+          ...(values.state ? { state: values.state } : {}),
+          ...(values.commodity ? { commodity: values.commodity } : {}),
+          ...(values.market ? { market: values.market } : {}),
+          ...(values['arrival-date'] ? { arrivalDate: values['arrival-date'] } : {}),
+        },
+      });
+      console.log(
+        `OGD source: ${result.ogd.endpointReference} (${result.ogd.pagesFetched} page(s), total reported ${result.ogd.totalReported ?? 'unknown'}, source updated ${result.ogd.sourceUpdatedAt ?? 'not provided'})`,
+      );
+      printRun(result);
+      for (const line of formatOgdDiagnostics(result.ogd.diagnostics)) console.log(line);
+      if (values.json) {
+        console.log(
+          JSON.stringify(
+            {
+              ...result,
+              ...(dryRunResolution
+                ? {
+                    dryRunResolver: {
+                      mode: dryRunResolution.mode,
+                      target: dryRunResolution.target,
+                      counts: dryRunResolution.counts,
+                      warning: dryRunResolution.warning,
+                    },
+                  }
+                : {}),
+            },
+            null,
+            2,
+          ),
+        );
+      }
+      return 0;
+    } finally {
+      await pool?.end();
+    }
   }
   throw new Error(`Unknown command "${command}". Run with --help.`);
 }

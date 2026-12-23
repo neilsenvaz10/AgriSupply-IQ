@@ -180,4 +180,79 @@ describe('reviewed alias decisions', () => {
     const all = await loadDecisions(ALIASES);
     expect([...all.keys()].filter((k) => k.startsWith('district|'))).toEqual([]);
   });
+
+  it('loads reviewed market-aliases.csv decisions scoped by source_code and state|district context', async () => {
+    const dir = join(work, 'market-decisions');
+    mkdirSync(dir, { recursive: true });
+    const header = 'source_code,source_label,context,decision,target_code,note\n';
+    const uuidTarget = '11111111-1111-4111-8111-111111111111';
+    writeFileSync(
+      join(dir, 'market-aliases.csv'),
+      header +
+        'ogd_mandi_daily_prices_api,Badnagar APMC,Madhya Pradesh|Ujjain,resolved,Madhya Pradesh|Ujjain|Badnagar,Tier 1 suffix APMC exact state+district match\n' +
+        `ogd_mandi_daily_prices_api,Legacy UUID APMC,Madhya Pradesh|Ujjain,resolved,${uuidTarget},Legacy UUID fallback still supported\n` +
+        '*,Patan APMC,Gujarat|Patan,resolved,Gujarat|Patan|Patan,Wildcard fallback for Gujarat Patan\n' +
+        'ogd_mandi_daily_prices_api,Patan APMC,Gujarat|Patan,ambiguous,,Source-specific override stays unmapped\n',
+    );
+    const all = await loadDecisions(dir);
+    const ogd = decisionsForSource(all, 'ogd_mandi_daily_prices_api');
+    const other = decisionsForSource(all, 'other_source');
+    expect(ogd.get('market|madhya pradesh|ujjain|badnagar apmc')).toMatchObject({
+      status: 'resolved',
+      entityId: 'madhya pradesh|ujjain|badnagar',
+    });
+    expect(ogd.get('market|madhya pradesh|ujjain|legacy uuid apmc')).toMatchObject({
+      status: 'resolved',
+      entityId: uuidTarget,
+    });
+    expect(other.get('market|madhya pradesh|ujjain|badnagar apmc')).toBeUndefined();
+    expect(ogd.get('market|gujarat|patan|patan apmc').status).toBe('ambiguous');
+    expect(other.get('market|gujarat|patan|patan apmc')).toMatchObject({
+      status: 'resolved',
+      entityId: 'gujarat|patan|patan',
+    });
+  });
+
+  it('refuses malformed or duplicate market-aliases.csv decisions', async () => {
+    const dir = join(work, 'market-decisions-bad');
+    mkdirSync(dir, { recursive: true });
+    const header = 'source_code,source_label,context,decision,target_code,note\n';
+    const cases = [
+      [
+        header +
+          'ogd_mandi_daily_prices_api,Badnagar APMC,Madhya Pradesh,resolved,Madhya Pradesh|Ujjain|Badnagar,missing district\n',
+        /requires "state\|district" context/,
+      ],
+      [
+        header +
+          'ogd_mandi_daily_prices_api,Badnagar APMC,Madhya Pradesh|,resolved,Madhya Pradesh|Ujjain|Badnagar,empty district\n',
+        /requires "state\|district" context/,
+      ],
+      [
+        header +
+          'ogd_mandi_daily_prices_api,Bad|nagar,Madhya Pradesh|Ujjain,resolved,Madhya Pradesh|Ujjain|Badnagar,pipe in label\n',
+        /must not contain "\|"/,
+      ],
+      [
+        header +
+          'ogd_mandi_daily_prices_api,Badnagar APMC,Madhya Pradesh|Ujjain,resolved,Madhya Pradesh|Ujjain,two-part target\n',
+        /must be "state\|district\|market"/,
+      ],
+      [
+        header +
+          'ogd_mandi_daily_prices_api,Badnagar APMC,Madhya Pradesh|Ujjain,resolved,not-a-uuid-or-triple,invalid target format\n',
+        /canonical "state\|district\|market" or a UUID/,
+      ],
+      [
+        header +
+          'ogd_mandi_daily_prices_api,Badnagar APMC,Madhya Pradesh|Ujjain,resolved,Madhya Pradesh|Ujjain|Badnagar,first\n' +
+          'ogd_mandi_daily_prices_api,  badnagar apmc ,madhya pradesh | ujjain,resolved,Madhya Pradesh|Ujjain|OtherMarket,conflicting target\n',
+        /duplicate decision/,
+      ],
+    ];
+    for (const [content, message] of cases) {
+      writeFileSync(join(dir, 'market-aliases.csv'), /** @type {string} */ (content));
+      await expect(loadDecisions(dir)).rejects.toThrow(message);
+    }
+  });
 });

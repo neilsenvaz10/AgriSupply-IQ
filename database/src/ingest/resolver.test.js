@@ -190,6 +190,376 @@ describe('market identity', () => {
     expect(alias).toMatchObject({ status: 'resolved' });
     expect(alias?.note).toMatch(/unverified/);
   });
+
+  it('resolves valid Tier 1 market decisions strictly within matching state and district, and fails closed on mismatches', () => {
+    const extStates = [...states, { id: 's-gj', name: 'GUJARAT', lgd: '24', kind: 'state' }];
+    const extDistricts = [
+      ...districts,
+      { id: 'd-mh-pune', stateId: 's-mh', name: 'PUNE', lgd: '522' },
+      { id: 'd-gj-patan', stateId: 's-gj', name: 'PATAN', lgd: '459' },
+    ];
+    const extMarkets = [
+      {
+        id: 'm-lasalgaon',
+        stateId: 's-mh',
+        districtId: 'd-mh-n',
+        normalized: 'lasalgaon',
+        disambiguator: '',
+      },
+      {
+        id: 'm-pune',
+        stateId: 's-mh',
+        districtId: 'd-mh-pune',
+        normalized: 'pune market',
+        disambiguator: '',
+      },
+      {
+        id: 'm-mh-unres',
+        stateId: 's-mh',
+        districtId: null,
+        normalized: 'amarawati',
+        disambiguator: 'src-district:amarawati',
+      },
+      {
+        id: 'm-patan-gj',
+        stateId: 's-gj',
+        districtId: 'd-gj-patan',
+        normalized: 'patan',
+        disambiguator: '',
+      },
+      {
+        id: 'm-patan-ch',
+        stateId: 's-ch',
+        districtId: null,
+        normalized: 'patan',
+        disambiguator: 'src-district:durg',
+      },
+    ];
+    const marketDecisions = new Map([
+      ...decisions,
+      [
+        'market|maharashtra|nashik|lasalgaon apmc',
+        {
+          status: 'resolved',
+          entityId: 'm-lasalgaon',
+          note: 'reviewed decision: Tier 1 suffix APMC',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|wrong state apmc',
+        { status: 'resolved', entityId: 'm-patan-gj', note: 'reviewed decision: bad state target' },
+      ],
+      [
+        'market|maharashtra|nashik|wrong district apmc',
+        { status: 'resolved', entityId: 'm-pune', note: 'reviewed decision: bad district target' },
+      ],
+      [
+        'market|maharashtra|nashik|unresolved target apmc',
+        {
+          status: 'resolved',
+          entityId: 'm-mh-unres',
+          note: 'reviewed decision: district null target',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|missing uuid apmc',
+        { status: 'resolved', entityId: 'm-does-not-exist', note: 'reviewed decision: missing id' },
+      ],
+      [
+        'market|gujarat|patan|patan apmc',
+        {
+          status: 'resolved',
+          entityId: 'm-patan-gj',
+          note: 'reviewed decision: Tier 1 Gujarat Patan',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|ambiguous apmc',
+        { status: 'ambiguous', entityId: null, note: 'reviewed decision: manual ambiguity hold' },
+      ],
+    ]);
+
+    const r = new Resolver({
+      sourceId: 'src',
+      runId: 'run',
+      states: extStates,
+      districts: extDistricts,
+      markets: extMarkets,
+      decisions: /** @type {any} */ (marketDecisions),
+    });
+
+    const mh = r.state('Maharashtra');
+    const nashik = r.district(mh, 'Maharashtra', 'Nashik');
+    const gj = r.state('Gujarat');
+    const gjPatan = r.district(gj, 'Gujarat', 'Patan');
+    const ch = r.state('Chhattisgarh');
+    const durg = r.district(ch, 'Chhattisgarh', 'Durg');
+    if (!mh.stateId || !gj.stateId || !ch.stateId) {
+      throw new Error('expected resolved test states');
+    }
+
+    // Valid Tier 1 match
+    expect(
+      r.existingMarket({ stateId: mh.stateId }, nashik, {
+        state: 'Maharashtra',
+        district: 'Nashik',
+        market: 'Lasalgaon APMC',
+      }),
+    ).toMatchObject({ status: 'resolved', marketId: 'm-lasalgaon' });
+    expect(r.pending.aliases.at(-1)).toMatchObject({
+      table: 'market_aliases',
+      entityId: 'm-lasalgaon',
+      status: 'resolved',
+      context: 'Maharashtra|Nashik',
+    });
+
+    // Fail closed: wrong state, wrong district, district-null target, missing target ID, unknown label, ambiguous hold
+    for (const label of [
+      'Wrong State APMC',
+      'Wrong District APMC',
+      'Unresolved Target APMC',
+      'Missing UUID APMC',
+      'Unknown Unregistered APMC',
+    ]) {
+      expect(
+        r.existingMarket({ stateId: mh.stateId }, nashik, {
+          state: 'Maharashtra',
+          district: 'Nashik',
+          market: label,
+        }),
+      ).toMatchObject({ status: 'unresolved', marketId: null });
+    }
+    expect(
+      r.existingMarket({ stateId: mh.stateId }, nashik, {
+        state: 'Maharashtra',
+        district: 'Nashik',
+        market: 'Ambiguous APMC',
+      }),
+    ).toMatchObject({ status: 'ambiguous', marketId: null });
+
+    // Homonym isolation: Gujarat Patan APMC resolves via Tier 1 decision; Chhattisgarh Patan APMC fails closed
+    expect(
+      r.existingMarket({ stateId: gj.stateId }, gjPatan, {
+        state: 'Gujarat',
+        district: 'Patan',
+        market: 'Patan APMC',
+      }),
+    ).toMatchObject({ status: 'resolved', marketId: 'm-patan-gj' });
+    expect(
+      r.existingMarket({ stateId: ch.stateId }, durg, {
+        state: 'Chhattisgarh',
+        district: 'Durg',
+        market: 'Patan APMC',
+      }),
+    ).toMatchObject({ status: 'unresolved', marketId: null });
+  });
+
+  it('resolves portable canonical state|district|market targets across rebuilt UUIDs and fails closed', () => {
+    const extStates = [
+      ...states,
+      { id: 's-gj', name: 'GUJARAT', lgd: '24', kind: 'state' },
+      { id: 's-ch', name: 'CHHATTISGARH', lgd: '22', kind: 'state' },
+    ];
+    const extDistricts = [
+      ...districts,
+      { id: 'd-mh-pune', stateId: 's-mh', name: 'PUNE', lgd: '490' },
+      { id: 'd-gj-patan', stateId: 's-gj', name: 'PATAN', lgd: '459' },
+      { id: 'd-ch-durg', stateId: 's-ch', name: 'DURG', lgd: '378' },
+    ];
+    const canonicalDecisions = new Map([
+      ...decisions,
+      [
+        'market|maharashtra|nashik|lasalgaon apmc',
+        {
+          status: 'resolved',
+          entityId: 'maharashtra|nashik|lasalgaon',
+          note: 'reviewed decision: portable canonical Tier 1 target',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|lasalgaon unresdist apmc',
+        {
+          status: 'resolved',
+          entityId: 'maharashtra|nashik|lasalgaon',
+          note: 'reviewed decision: must fail closed when incoming district is unresolved',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|wrong state apmc',
+        {
+          status: 'resolved',
+          entityId: 'gujarat|patan|patan',
+          note: 'reviewed decision: wrong state canonical target',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|wrong district apmc',
+        {
+          status: 'resolved',
+          entityId: 'maharashtra|pune|pune market',
+          note: 'reviewed decision: wrong district canonical target',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|missing canonical apmc',
+        {
+          status: 'resolved',
+          entityId: 'maharashtra|nashik|no such mandi',
+          note: 'reviewed decision: missing canonical market',
+        },
+      ],
+      [
+        'market|gujarat|patan|patan apmc',
+        {
+          status: 'resolved',
+          entityId: 'gujarat|patan|patan',
+          note: 'reviewed decision: portable Gujarat Patan homonym',
+        },
+      ],
+      [
+        'market|maharashtra|nashik|ambiguous apmc',
+        { status: 'ambiguous', entityId: null, note: 'reviewed decision: manual ambiguity hold' },
+      ],
+    ]);
+
+    const buildResolver = (uuidSuffix) =>
+      new Resolver({
+        sourceId: 'src',
+        runId: 'run',
+        states: extStates,
+        districts: extDistricts,
+        markets: [
+          {
+            id: `m-lasalgaon-${uuidSuffix}`,
+            stateId: 's-mh',
+            districtId: 'd-mh-n',
+            normalized: 'lasalgaon',
+            disambiguator: '',
+          },
+          {
+            id: `m-pune-${uuidSuffix}`,
+            stateId: 's-mh',
+            districtId: 'd-mh-pune',
+            normalized: 'pune market',
+            disambiguator: '',
+          },
+          {
+            id: `m-patan-gj-${uuidSuffix}`,
+            stateId: 's-gj',
+            districtId: 'd-gj-patan',
+            normalized: 'patan',
+            disambiguator: '',
+          },
+          {
+            id: `m-patan-ch-${uuidSuffix}`,
+            stateId: 's-ch',
+            districtId: 'd-ch-durg',
+            normalized: 'patan',
+            disambiguator: '',
+          },
+          {
+            id: `m-disambig-${uuidSuffix}`,
+            stateId: 's-mh',
+            districtId: 'd-mh-n',
+            normalized: 'lasalgaon',
+            disambiguator: 'yard-2',
+          },
+        ],
+        decisions: /** @type {any} */ (canonicalDecisions),
+      });
+
+    for (const suffix of ['build1', 'build2']) {
+      const r = buildResolver(suffix);
+      const mh = r.state('Maharashtra');
+      const nashik = r.district(mh, 'Maharashtra', 'Nashik');
+      const gj = r.state('Gujarat');
+      const gjPatan = r.district(gj, 'Gujarat', 'Patan');
+      const ch = r.state('Chhattisgarh');
+      const durg = r.district(ch, 'Chhattisgarh', 'Durg');
+      if (!mh.stateId || !gj.stateId || !ch.stateId) {
+        throw new Error('expected resolved test states');
+      }
+
+      // Same canonical decision resolves to each build's newly assigned market UUID.
+      expect(
+        r.existingMarket({ stateId: mh.stateId }, nashik, {
+          state: 'Maharashtra',
+          district: 'Nashik',
+          market: 'Lasalgaon APMC',
+        }),
+      ).toMatchObject({ status: 'resolved', marketId: `m-lasalgaon-${suffix}` });
+
+      // Wrong state, wrong district, unresolved district, missing market, ambiguous hold all fail closed.
+      for (const badLabel of [
+        'Wrong State APMC',
+        'Wrong District APMC',
+        'Missing Canonical APMC',
+      ]) {
+        expect(
+          r.existingMarket({ stateId: mh.stateId }, nashik, {
+            state: 'Maharashtra',
+            district: 'Nashik',
+            market: badLabel,
+          }),
+        ).toMatchObject({ status: 'unresolved', marketId: null });
+      }
+      expect(
+        r.existingMarket(
+          { stateId: mh.stateId },
+          { districtId: null },
+          {
+            state: 'Maharashtra',
+            district: 'Nashik',
+            market: 'Lasalgaon UnresDist APMC',
+          },
+        ),
+      ).toMatchObject({ status: 'unresolved', marketId: null });
+      expect(
+        r.existingMarket({ stateId: mh.stateId }, nashik, {
+          state: 'Maharashtra',
+          district: 'Nashik',
+          market: 'Ambiguous APMC',
+        }),
+      ).toMatchObject({ status: 'ambiguous', marketId: null });
+
+      // Cross-state homonym isolation: Gujarat Patan resolves, Chhattisgarh Patan fails closed.
+      expect(
+        r.existingMarket({ stateId: gj.stateId }, gjPatan, {
+          state: 'Gujarat',
+          district: 'Patan',
+          market: 'Patan APMC',
+        }),
+      ).toMatchObject({ status: 'resolved', marketId: `m-patan-gj-${suffix}` });
+      expect(
+        r.existingMarket({ stateId: ch.stateId }, durg, {
+          state: 'Chhattisgarh',
+          district: 'Durg',
+          market: 'Patan APMC',
+        }),
+      ).toMatchObject({ status: 'unresolved', marketId: null });
+    }
+  });
+
+  it('reverts speculative alias queues via savepoint/rollbackTo without disturbing prior entries', () => {
+    const r = make();
+    const first = r.state('Maharashtra');
+    expect(first.status).toBe('resolved');
+    expect(r.pending.aliases).toHaveLength(1);
+
+    const sp = r.savepoint();
+    const br = r.state('Bihar');
+    const patna = r.district(br, 'Bihar', 'Patna');
+    expect(br.status).toBe('resolved');
+    expect(patna.districtId).toBeNull();
+    expect(r.pending.aliases).toHaveLength(3);
+
+    r.rollbackTo(sp);
+    expect(r.pending.aliases).toHaveLength(1);
+    expect(r.created.aliases).toBe(1);
+    expect(r.aliases.has('state_aliases|state|bihar')).toBe(false);
+    expect(r.aliases.has('district_aliases|bihar|patna')).toBe(false);
+    expect(r.aliases.has('state_aliases|state|maharashtra')).toBe(true);
+  });
 });
 
 describe('commodities and varieties', () => {

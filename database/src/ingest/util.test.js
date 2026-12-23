@@ -5,10 +5,12 @@ import { afterAll, describe, expect, it } from 'vitest';
 import {
   fingerprint,
   normalizeLabel,
+  parseDayFirstDate,
   parseDecimal,
   parseIsoDate,
   parseMonthFirstDate,
   parseMonthYear,
+  parseOgdDate,
   sanitizeMessage,
   sha256,
   sha256File,
@@ -75,6 +77,15 @@ describe('date parsing', () => {
     expect(parseMonthYear('Smarch-2024')).toBeNull();
     expect(parseMonthYear('January 2013')).toBeNull();
   });
+  it('reads day-first dates (DD/MM/YYYY) and OGD dates', () => {
+    expect(parseDayFirstDate('21/12/2026')).toBe('2026-12-21');
+    expect(parseDayFirstDate('6/6/2023')).toBe('2023-06-06');
+    expect(parseDayFirstDate('29/2/2024')).toBe('2024-02-29');
+    expect(parseDayFirstDate('31/02/2026')).toBeNull();
+    expect(parseDayFirstDate('2026-12-21')).toBeNull();
+    expect(parseOgdDate('21/12/2026')).toBe('2026-12-21');
+    expect(parseOgdDate('2026-12-21')).toBe('2026-12-21');
+  });
 });
 
 describe('normalizeLabel', () => {
@@ -115,10 +126,13 @@ describe('fingerprints and hashes', () => {
 });
 
 describe('sanitizeMessage', () => {
-  it('removes credentials from connection strings and truncates long text', () => {
-    const text = sanitizeMessage('could not connect to postgresql://user:hunter2@db:5432/x');
+  it('removes credentials from connection strings and API query secrets', () => {
+    const text = sanitizeMessage(
+      'could not connect to postgresql://user:hunter2@db:5432/x or https://api.data.gov.in/resource/id?api-key=secret_123&format=json',
+    );
     expect(text).not.toContain('hunter2');
     expect(text).not.toContain('user:');
+    expect(text).not.toContain('secret_123');
     expect(sanitizeMessage('x'.repeat(2000)).length).toBe(500);
   });
 });

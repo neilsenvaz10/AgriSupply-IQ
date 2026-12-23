@@ -12,17 +12,22 @@ import { normalizeLabel } from '../util.js';
  *
  *   source_code    data source code the decision applies to, or * for every source
  *   source_label   the label as the source writes it (compared normalised)
- *   context        for districts: the source's state label; empty otherwise
+ *   context        for districts: the source's state label; for markets: `state|district`; empty otherwise
  *   decision       resolved | ambiguous | unresolved | rejected
- *   target_code    for `resolved`: the LGD code of the state or district it maps to
+ *   target_code    for `resolved`: LGD code of the state/district, or canonical market `state|district|market` (or UUID)
  *   note           why (required)
  *
  * A `resolved` decision needs a target and a note; the other decisions record a deliberate
  * "do not map this" and must not carry a target.
  */
 
-const FILES = { state: 'state-aliases.csv', district: 'district-aliases.csv' };
+const FILES = {
+  state: 'state-aliases.csv',
+  district: 'district-aliases.csv',
+  market: 'market-aliases.csv',
+};
 const STATUSES = new Set(['resolved', 'ambiguous', 'unresolved', 'rejected']);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * @param {string} directory Directory containing the decision CSV files (missing files are empty).
@@ -58,12 +63,48 @@ export async function loadDecisions(directory) {
         throw new Error(`${where}: only "resolved" may have a target_code`);
       const source = get('source_code') || '*';
       const label = normalizeLabel(get('source_label'));
-      const key = kind === 'district' ? `${normalizeLabel(get('context'))}|${label}` : label;
+      if (!label) throw new Error(`${where}: source_label is required`);
+      let key;
+      if (kind === 'district') {
+        const ctxState = normalizeLabel(get('context'));
+        if (!ctxState) throw new Error(`${where}: district decision requires state context`);
+        key = `${ctxState}|${label}`;
+      } else if (kind === 'market') {
+        if (label.includes('|')) {
+          throw new Error(`${where}: market source_label must not contain "|"`);
+        }
+        const parts = get('context').split('|');
+        const ctxState = parts.length === 2 ? normalizeLabel(parts[0]) : '';
+        const ctxDistrict = parts.length === 2 ? normalizeLabel(parts[1]) : '';
+        if (!ctxState || !ctxDistrict) {
+          throw new Error(`${where}: market decision requires "state|district" context`);
+        }
+        key = `${ctxState}|${ctxDistrict}|${label}`;
+      } else {
+        key = label;
+      }
+      let targetCode = get('target_code') || null;
+      if (kind === 'market' && decision === 'resolved' && targetCode) {
+        if (targetCode.includes('|')) {
+          const targetParts = targetCode.split('|');
+          const tState = targetParts.length === 3 ? normalizeLabel(targetParts[0]) : '';
+          const tDist = targetParts.length === 3 ? normalizeLabel(targetParts[1]) : '';
+          const tMarket = targetParts.length === 3 ? normalizeLabel(targetParts[2]) : '';
+          if (!tState || !tDist || !tMarket) {
+            throw new Error(`${where}: market target_code must be "state|district|market"`);
+          }
+          targetCode = `${tState}|${tDist}|${tMarket}`;
+        } else if (!UUID_RE.test(targetCode)) {
+          throw new Error(
+            `${where}: market target_code must be canonical "state|district|market" or a UUID`,
+          );
+        }
+      }
       const mapKey = `${kind}|${source}|${key}`;
       if (decisions.has(mapKey)) throw new Error(`${where}: duplicate decision for the same label`);
       decisions.set(mapKey, {
         status: decision,
-        entityId: get('target_code') || null,
+        entityId: targetCode,
         note: `reviewed decision: ${get('note')}`,
       });
     }
