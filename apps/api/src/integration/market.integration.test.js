@@ -747,4 +747,24 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     expect(res.body.data).toHaveLength(500);
     expect(performance.now() - started).toBeLessThan(3000);
   });
+
+  it('ranks exact and prefix market matches ("Agra") ahead of substring matches ("Dhragradhra") with stable pagination', async () => {
+    const res = await api('/api/v1/markets?q=Agra&limit=10');
+    expect(res.status).toBe(200);
+    const names = res.body.data.map((m) => m.name);
+    expect(names[0]).toBe('Agra');
+    expect(names.indexOf('Agra')).toBeLessThan(names.indexOf('Dhragradhra'));
+
+    // Keyset pagination preserves the same ranked order without gaps or duplicates.
+    const paged = [];
+    let cursor = null;
+    for (;;) {
+      const page = await api(`/api/v1/markets?q=Agra&limit=1${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(page.status).toBe(200);
+      paged.push(...page.body.data.map((m) => m.name));
+      cursor = page.body.pagination.next_cursor;
+      if (!cursor) break;
+    }
+    expect(paged).toEqual(names);
+  });
 });

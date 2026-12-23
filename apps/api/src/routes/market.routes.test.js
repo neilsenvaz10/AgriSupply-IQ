@@ -1329,3 +1329,71 @@ describe('GET /api/v1/sources provenance, timeout, and aggregate query behaviour
     expect(clients.every((c) => c.query_timeout === 5000)).toBe(true);
   });
 });
+
+describe('GET /api/v1/markets search ranking and cursor safety', () => {
+  it('ranks exact and prefix search queries via parameterized match_rank_state and validates q cursors', async () => {
+    /** @type {Array<{ text: string, values: unknown[] }>} */
+    const seen = [];
+    const pool = {
+      connect: vi.fn(async () => ({
+        query: vi.fn(async (/** @type {string} */ text, /** @type {unknown[]} */ values = []) => {
+          seen.push({ text, values });
+          if (!text.includes('FROM markets')) return { rows: [] };
+          return {
+            rows: [
+              {
+                id: ID(10),
+                name: 'Agra',
+                disambiguator: '',
+                status: 'unverified',
+                government_market_code: null,
+                classification: null,
+                state_id: ID(1),
+                state_name: 'UTTAR PRADESH',
+                district_id: ID(2),
+                district_name: 'AGRA',
+                match_rank_state: '0:UTTAR PRADESH',
+              },
+              {
+                id: ID(11),
+                name: 'Dhragradhra',
+                disambiguator: '',
+                status: 'unverified',
+                government_market_code: null,
+                classification: null,
+                state_id: ID(3),
+                state_name: 'GUJARAT',
+                district_id: ID(4),
+                district_name: 'SURENDRANAGAR',
+                match_rank_state: '2:GUJARAT',
+              },
+            ],
+          };
+        }),
+        release: vi.fn(),
+      })),
+      end: vi.fn(),
+      on: vi.fn(),
+    };
+    const app = appWith(pool);
+    const first = await request(app).get('/api/v1/markets?q=Agra&limit=1');
+    expect(first.status).toBe(200);
+    expect(first.body.data[0].name).toBe('Agra');
+    expect(first.body.pagination.has_more).toBe(true);
+    expect(decodeCursor(first.body.pagination.next_cursor)).toEqual([
+      '0:UTTAR PRADESH',
+      'Agra',
+      ID(10),
+    ]);
+    const sqlCall = seen.find((s) => s.text.includes('FROM markets'));
+    expect(sqlCall?.text).toMatch(/ORDER BY match_rank_state, m\.name, m\.id::text/);
+    expect(sqlCall?.values).toEqual(['%agra%', 'agra', 'agra%', 2]);
+
+    // Reject a non-search cursor reused when q is set.
+    const badCursor = Buffer.from(JSON.stringify(['GUJARAT', 'Dhragradhra', ID(11)])).toString(
+      'base64url',
+    );
+    const rejected = await request(app).get(`/api/v1/markets?q=Agra&cursor=${badCursor}`);
+    expect(rejected.status).toBe(400);
+  });
+});

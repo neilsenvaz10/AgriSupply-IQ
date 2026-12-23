@@ -334,18 +334,53 @@ export async function listMarkets(c, p) {
   if (p.district_status === 'resolved') w.raw('m.district_id IS NOT NULL');
   if (p.district_status === 'unresolved') w.raw('m.district_id IS NULL');
   if (p.verification_status) w.add('m.status = ?', p.verification_status);
-  if (p.q) w.add("m.normalized_name LIKE ? ESCAPE '\\'", `%${likeEscape(p.q.toLowerCase())}%`);
-  if (p.cursor) {
+
+  let orderExpr = 's.name, m.name, m.id::text';
+  let selectExtra = '';
+  if (p.q) {
+    const qNorm = p.q
+      .toLowerCase()
+      .replace(/[ \t\n\r\f\v]+/g, ' ')
+      .trim();
+    const escaped = likeEscape(qNorm);
+    w.add("m.normalized_name LIKE ? ESCAPE '\\'", `%${escaped}%`);
+    // Rank exact > prefix > substring matches ahead of state alphabetical order (so "Agra" beats "Dhragradhra").
+    const exactParam = w.values.push(qNorm);
+    const prefixParam = w.values.push(`${escaped}%`);
+    const rankExpr = `CASE WHEN m.normalized_name = $${exactParam} THEN '0' WHEN m.normalized_name LIKE $${prefixParam} ESCAPE '\\' THEN '1' ELSE '2' END`;
+    selectExtra = `, (${rankExpr} || ':' || s.name) AS match_rank_state`;
+    orderExpr = 'match_rank_state, m.name, m.id::text';
+    if (p.cursor) {
+      if (p.cursor.length !== 3 || !/^[012]:/.test(p.cursor[0])) {
+        throw invalid('"cursor" is not valid. Use the next_cursor value of a previous response.');
+      }
+      w.values.push(p.cursor[0], p.cursor[1], p.cursor[2]);
+      const n = w.values.length;
+      w.raw(`((${rankExpr} || ':' || s.name), m.name, m.id::text) > ($${n - 2}, $${n - 1}, $${n})`);
+    }
+  } else if (p.cursor) {
+    if (p.cursor.length !== 3) {
+      throw invalid('"cursor" is not valid. Use the next_cursor value of a previous response.');
+    }
     w.values.push(p.cursor[0], p.cursor[1], p.cursor[2]);
     const n = w.values.length;
     w.raw(`(s.name, m.name, m.id::text) > ($${n - 2}, $${n - 1}, $${n})`);
   }
+
   const fetched = await rows(
     c,
-    `${MARKET_SELECT} ${w.sql()} ORDER BY s.name, m.name, m.id::text LIMIT ${w.next()}`,
+    `SELECT m.id, m.name, m.disambiguator, m.status, m.government_market_code, m.classification,
+            m.state_id, s.name AS state_name, m.district_id, d.name AS district_name${selectExtra}
+       FROM markets m JOIN states s ON s.id = m.state_id LEFT JOIN districts d ON d.id = m.district_id
+      ${w.sql()}
+      ORDER BY ${orderExpr} LIMIT ${w.next()}`,
     [...w.values, p.limit + 1],
   );
-  const { page, pagination } = paginate(fetched, p.limit, (r) => [r.state_name, r.name, r.id]);
+  const { page, pagination } = paginate(fetched, p.limit, (r) => [
+    p.q ? r.match_rank_state : r.state_name,
+    r.name,
+    r.id,
+  ]);
   return { pagination, data: page.map(marketView) };
 }
 
