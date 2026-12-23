@@ -12,6 +12,7 @@ import {
 } from '../../test/historicalFixtures';
 import {
   buildPath,
+  checkForecastData,
   checkLatestMeta,
   checkObservationRows,
   checkSummaryData,
@@ -287,5 +288,49 @@ describe('mandi price summary', () => {
         { commodity_id: id(101), from: '2024-01-01', to: '2024-03-31' },
       ),
     ).rejects.toMatchObject({ kind: 'parse' });
+  });
+
+  it('builds and validates /forecasts/mandi requests and responses safely', async () => {
+    const path = buildPath('mandiForecast', {
+      commodity_id: id(101),
+      market_id: id(201),
+      horizons: '7,1,3',
+      window_days: 90,
+    });
+    const url = new URL(`http://x${path}`);
+    expect(url.pathname).toBe('/api/v1/forecasts/mandi');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      commodity_id: id(101),
+      market_id: id(201),
+      horizons: '1,3,7',
+      window_days: '90',
+    });
+
+    expect(() => buildPath('mandiForecast', { commodity_id: id(101) })).toThrow(
+      /commodity and a market are required/,
+    );
+    expect(() =>
+      buildPath('mandiForecast', { commodity_id: id(101), market_id: id(201), horizons: '30' }),
+    ).toThrow(/supports only horizons 1, 3, 7/);
+
+    expect(() =>
+      checkForecastData({
+        status: 'available',
+        eligibility: {},
+        actuals: { series: [] },
+        disclosures: [],
+        forecast: { is_live_forecast: true, cutoff_date: '2025-06-11', points: [] },
+      }),
+    ).toThrow(/live forecast/);
+
+    expect(() =>
+      checkForecastData({
+        status: 'unavailable',
+        eligibility: {},
+        actuals: { series: [] },
+        disclosures: [],
+        forecast: { is_live_forecast: false, cutoff_date: '2025-06-11', points: [] },
+      }),
+    ).toThrow(/must not contain forecast/);
   });
 });

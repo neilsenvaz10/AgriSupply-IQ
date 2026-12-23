@@ -1,12 +1,12 @@
 /**
  * Data boundary for the farmer-facing screens.
  *
- * Screens read their data through one hook below and render the standard state shape. Since
- * Milestone 2.3B the Dashboard, Market Explorer and Commodities screens read the read-only HISTORICAL
- * market endpoints of the Express API (see ./historical.js); every record they show comes from the
- * API and is labelled as historical, never live. The remaining screens (forecast, comparison,
- * allocation, simulation, copilot) have no backend yet, so their hooks still report `unavailable`:
- * they make NO network request, return NO sample data, and never fall back to demo values.
+ * Screens read their data through one hook below and render the standard state shape. Dashboard,
+ * Market Explorer, Commodities and Price Forecasting read the Express API endpoints (historical
+ * market records and historical-cutoff baseline forecasts; see ./historical.js); every record is
+ * labelled as historical, never live. The remaining screens (comparison, allocation, simulation,
+ * copilot) have no backend yet, so their hooks still report `unavailable`: they make NO network
+ * request, return NO sample data, and never fall back to demo values.
  *
  * @typedef {'unavailable' | 'loading' | 'error' | 'ready'} DataStatus
  *
@@ -27,10 +27,6 @@ function unavailable(reason, needs) {
   return Object.freeze({ status: 'unavailable', data: null, reason, needs });
 }
 
-const FORECAST = unavailable(
-  'Forecasts are not available until the forecasting service is trained and validated.',
-  'Phase 3 validated models served by the intelligence service (Express /forecasts)',
-);
 const COMPARISON = unavailable(
   'Mandi comparison requires verified market prices and cost inputs.',
   'Phase 2 prices plus Phase 5 cost engine (Express /compare)',
@@ -53,6 +49,7 @@ export {
   useCoverage,
   useLatestMandiObservations,
   useDistricts,
+  useMandiForecast,
   useMandiObservations,
   useMandiSummary,
   useMarketDirectory,
@@ -62,7 +59,6 @@ export {
   useUnresolvedGeography,
   useStates,
 } from './hooks';
-export const useForecast = () => FORECAST;
 export const useMandiComparison = () => COMPARISON;
 export const useHarvestAllocation = () => ALLOCATION;
 export const useScenarioResult = () => SCENARIO;

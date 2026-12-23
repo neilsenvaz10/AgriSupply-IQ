@@ -36,11 +36,11 @@ const SCREENS = [
 ];
 
 /**
- * Dashboard, Market Explorer and Commodities read the historical market API (Milestone 2.3B); their
- * data-dependent behaviour is tested in historicalPages.test.jsx. The screens below still have no
- * backend and must keep showing honest unavailable states.
+ * Dashboard, Market Explorer, Commodities and Price Forecasting read the Express API; their
+ * data-dependent behaviour is tested in historicalPages.test.jsx and ForecastPage.test.jsx. The
+ * screens below still have no backend and must keep showing honest unavailable states.
  */
-const INTEGRATED = ['/dashboard', '/markets', '/commodities'];
+const INTEGRATED = ['/dashboard', '/markets', '/commodities', '/forecast'];
 const UNAVAILABLE = SCREENS.filter(([path]) => !INTEGRATED.includes(path));
 
 /** Anything that would look like market data or a recommendation. */
@@ -150,7 +150,7 @@ describe('no fabricated agricultural values', () => {
   );
 
   it('offers no selectable commodity, state or market options (the registry is not loaded)', async () => {
-    for (const path of ['/forecast', '/compare', '/allocate', '/simulate', '/profile']) {
+    for (const path of ['/compare', '/allocate', '/simulate', '/profile']) {
       const { unmount } = renderApp(path);
       await screen.findByRole('main');
       for (const select of screen.getAllByRole('combobox')) {

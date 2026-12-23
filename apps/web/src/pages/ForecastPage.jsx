@@ -1,18 +1,41 @@
-import { useState } from 'react';
-import { RegistrySelect, SegmentedControl, Disclosure } from '../components/ui/controls';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ForecastChart } from '../components/market/ForecastChart';
+import {
+  Chip,
+  DistrictLine,
+  HistoricalBadge,
+  LoadMore,
+  VerificationChip,
+} from '../components/market/historical';
 import { DataState } from '../components/ui/DataState';
+import {
+  Disclosure,
+  RegistrySelect,
+  SearchField,
+  SegmentedControl,
+} from '../components/ui/controls';
 import {
   Breadcrumbs,
   Card,
   EmptyState,
+  InfoBanner,
   LinkButton,
   PageHeader,
-  PreviewBadge,
-  Skeleton,
+  SkeletonCard,
   UnavailableAction,
 } from '../components/ui/primitives';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { useForecast } from '../services/agri';
+import {
+  useCommodityCatalogue,
+  useCoverage,
+  useMandiForecast,
+  useMarketDirectory,
+  useStates,
+} from '../services/agri';
+import { formatCount, formatDate, formatRupees } from '../services/agri/format';
+
+const DATASET_CUTOFF_ISO = '2025-06-11';
 
 const HORIZONS = [
   { value: '1', label: '1-day', caption: 'ahead' },
@@ -20,11 +43,153 @@ const HORIZONS = [
   { value: '7', label: '7-day', caption: 'trajectory' },
 ];
 
-/** AI Price Forecasting (Stitch: ai_price_forecasting). */
+/** Delays server-side mandi search until typing pauses. */
+function useDebounced(value, delayMs = 300) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/** Formats unit metadata without claiming unverified source units. */
+function formatUnitLabel(unit) {
+  if (!unit || !unit.price_unit) return 'INR / quintal';
+  const currency = unit.price_currency ?? 'INR';
+  const basisNote =
+    unit.unit_basis === 'assumed_from_documentation'
+      ? 'assumed from documentation'
+      : unit.unit_basis;
+  return `${currency} / ${unit.price_unit} (${basisNote})`;
+}
+
+/** Explains a baseline model in plain language without inventing claims. */
+function describeBaseline(modelId) {
+  if (modelId === 'rolling_7d_median') {
+    return '7-day typical modal price (rolling median baseline)';
+  }
+  return 'Latest observed modal price (persistence baseline)';
+}
+
+/** Translates technical API unavailable codes into farmer-friendly text while keeping the API reason. */
+function explainUnavailable(result) {
+  const reason = String(result.reason ?? '');
+  if (!result.eligibility?.supported_commodity || reason.includes('commodity_not_supported')) {
+    return 'Only Potato currently has enough continuous daily history for short-term forecasts.';
+  }
+  if (reason.includes('excessive_gap')) {
+    return 'This mandi has a long gap with missing price reports, so a short-term forecast is not reliable here.';
+  }
+  if (reason.includes('mixed_units') || reason.includes('unsupported_unit')) {
+    return 'The historical records for this mandi use mixed or unsupported price units, so they cannot be combined into a forecast.';
+  }
+  if (
+    reason.includes('insufficient_history') ||
+    reason.includes('sparse_coverage') ||
+    reason.includes('insufficient_backtest') ||
+    reason.includes('insufficient_calibration') ||
+    reason.includes('stale_cutoff')
+  ) {
+    return 'This mandi does not have enough continuous daily price records to check forecast accuracy reliably.';
+  }
+  return 'A forecast cannot be generated for this commodity and mandi.';
+}
+
+/** AI Price Forecasting (Stitch: ai_price_forecasting), connected to `GET /api/v1/forecasts/mandi`. */
 export function ForecastPage() {
   useDocumentTitle('Price forecasting');
-  const forecast = useForecast();
+  const [searchParams] = useSearchParams();
+  const initialCommodityParam = searchParams.get('commodity_id') ?? '';
+  const initialMarketParam = searchParams.get('market_id') ?? '';
+
+  const [selectedCommodityId, setSelectedCommodityId] = useState(initialCommodityParam);
+  const [stateId, setStateId] = useState('');
+  const [marketSearch, setMarketSearch] = useState('');
+  const searchQuery = useDebounced(marketSearch.trim());
+  const [marketId, setMarketId] = useState(initialMarketParam);
   const [horizon, setHorizon] = useState('7');
+
+  const coverage = useCoverage();
+  const catalogue = useCommodityCatalogue();
+  const states = useStates();
+  const directory = useMarketDirectory({ stateId, q: searchQuery });
+
+  const mandiCommodities = useMemo(
+    () =>
+      catalogue.status === 'ready'
+        ? catalogue.data.items.filter((c) => c.coverage.mandi_daily.observations > 0)
+        : [],
+    [catalogue],
+  );
+
+  // Default to Potato because it is currently the supported mandi forecasting commodity.
+  const defaultCommodityId = useMemo(() => {
+    const potato = mandiCommodities.find((c) => c.name.trim().toLowerCase() === 'potato');
+    return potato?.id ?? mandiCommodities[0]?.id ?? '';
+  }, [mandiCommodities]);
+
+  const commodityId = selectedCommodityId || defaultCommodityId;
+  const selectedCommodity = mandiCommodities.find((c) => c.id === commodityId) ?? null;
+
+  const commodityOptions = useMemo(
+    () =>
+      mandiCommodities.map((c) => ({
+        value: c.id,
+        label:
+          c.name.trim().toLowerCase() === 'potato'
+            ? `${c.name} (forecast-ready markets available)`
+            : `${c.name} (check eligibility)`,
+      })),
+    [mandiCommodities],
+  );
+
+  const stateOptions = useMemo(
+    () =>
+      states.status === 'ready'
+        ? states.data.items.map((s) => ({ value: s.id, label: s.name }))
+        : [],
+    [states],
+  );
+
+  const marketOptions = useMemo(
+    () =>
+      directory.status === 'ready'
+        ? directory.items.map((m) => ({
+            value: m.id,
+            label: stateId ? m.name : `${m.name} (${m.state.name})`,
+          }))
+        : [],
+    [directory, stateId],
+  );
+
+  const selectedMarket =
+    directory.status === 'ready' ? (directory.items.find((m) => m.id === marketId) ?? null) : null;
+
+  const forecastQuery = useMandiForecast(
+    {
+      commodityId,
+      marketId,
+      horizons: '1,3,7',
+      windowDays: 90,
+    },
+    {
+      enabled: Boolean(commodityId && marketId),
+      unavailableReason:
+        'Select a commodity and a mandi on the left to view its 1- to 7-day forecast.',
+    },
+  );
+
+  const datasetLastDate =
+    coverage.status === 'ready'
+      ? (coverage.data.coverage.granularities.mandi_daily.last_date ?? DATASET_CUTOFF_ISO)
+      : DATASET_CUTOFF_ISO;
+
+  const activeResult = forecastQuery.status === 'ready' ? forecastQuery.data.result : null;
+  const activeCutoff =
+    activeResult?.forecast?.cutoff_date ??
+    activeResult?.actuals?.last_observed_date ??
+    datasetLastDate;
 
   return (
     <div className="flex flex-col gap-space-md">
@@ -34,16 +199,24 @@ export function ForecastPage() {
       <PageHeader
         icon="query_stats"
         title="AI Price Forecasting"
-        subtitle="1 to 7 day price outlook for one commodity at one market, with its uncertainty."
+        subtitle="1- to 7-day historical-cutoff modal price estimate for one mandi, shown alongside recent actual observations and an 80% historical error band."
         badge={
           <>
-            <PreviewBadge>UI preview</PreviewBadge>
-            <span className="inline-flex items-center rounded-full bg-surface-container-high px-2.5 py-1 font-label-xs text-label-xs font-bold text-on-surface-variant">
-              No model loaded
-            </span>
+            <HistoricalBadge>Historical cutoff · not live</HistoricalBadge>
+            <Chip icon="event">Dataset ends {formatDate(datasetLastDate)}</Chip>
+            <Chip icon="eco">Potato supported · 1, 3 &amp; 7 days</Chip>
           </>
         }
       />
+
+      <InfoBanner icon="info">
+        <strong className="font-bold">Important historical disclosure:</strong> Current mandi price
+        records end on <strong className="font-bold">{formatDate(datasetLastDate)}</strong>. Any
+        forecast shown here is a statistical estimate anchored to that historical cutoff (
+        {formatDate(activeCutoff)}), <strong className="font-bold">not a live market quote</strong>{' '}
+        and <strong className="font-bold">not a guaranteed selling price</strong>. Missing calendar
+        days are never interpolated, and this tool does not recommend where to sell.
+      </InfoBanner>
 
       <div className="grid grid-cols-1 gap-space-md lg:grid-cols-12">
         <div className="flex flex-col gap-space-md lg:col-span-4">
@@ -51,8 +224,109 @@ export function ForecastPage() {
             <h2 id="selection-heading" className="font-headline-sm text-headline-sm font-extrabold">
               Selection
             </h2>
-            <RegistrySelect label="Commodity" placeholder="Select a commodity" />
-            <RegistrySelect label="Market" placeholder="Select a market" />
+
+            {catalogue.status === 'error' ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-error-container p-space-sm font-label-xs text-label-xs text-on-error-container"
+              >
+                <span>Could not load commodities: {catalogue.reason}</span>
+                <button
+                  type="button"
+                  onClick={catalogue.retry}
+                  className="min-h-[36px] rounded-lg bg-on-error-container px-space-sm font-bold text-error-container"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            <RegistrySelect
+              label="Commodity"
+              placeholder={
+                catalogue.status === 'ready' ? 'Select a commodity' : 'Loading commodities…'
+              }
+              unavailable={catalogue.status !== 'ready'}
+              options={commodityOptions}
+              value={commodityId}
+              onChange={(value) => setSelectedCommodityId(value)}
+            />
+            <p className="font-label-xs text-label-xs text-on-surface-variant">
+              Defaults to Potato because it currently has markets passing continuity checks; other
+              commodities report an unavailable explanation.
+            </p>
+
+            <RegistrySelect
+              label="State (optional filter)"
+              placeholder={states.status === 'ready' ? 'All states' : 'Loading states…'}
+              unavailable={states.status !== 'ready'}
+              options={stateOptions}
+              value={stateId}
+              onChange={(value) => {
+                setStateId(value);
+                setMarketId('');
+              }}
+            />
+
+            <SearchField
+              label="Search mandis"
+              placeholder="Search mandi by name (e.g. Kalipur, Ajuha)…"
+              value={marketSearch}
+              onChange={(value) => {
+                setMarketSearch(value);
+                setMarketId('');
+              }}
+              hint="Filter the mandi list by name across India or within the chosen state."
+            />
+
+            <RegistrySelect
+              label="Market"
+              placeholder={
+                directory.status === 'ready'
+                  ? directory.items.length === 0
+                    ? 'No matching mandis'
+                    : 'Select a market'
+                  : directory.status === 'error'
+                    ? 'Markets could not be loaded'
+                    : 'Loading markets…'
+              }
+              unavailable={directory.status !== 'ready' || directory.items.length === 0}
+              options={marketOptions}
+              value={marketId}
+              onChange={setMarketId}
+            />
+
+            {directory.status === 'error' ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-error-container p-space-sm font-label-xs text-label-xs text-on-error-container"
+              >
+                <span>Could not load markets: {directory.reason}</span>
+                <button
+                  type="button"
+                  onClick={directory.retry}
+                  className="min-h-[36px] rounded-lg bg-on-error-container px-space-sm font-bold text-error-container"
+                >
+                  Retry markets
+                </button>
+              </div>
+            ) : directory.status === 'ready' ? (
+              <LoadMore pager={directory} noun="mandis" align="start" />
+            ) : null}
+
+            {selectedMarket ? (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-surface-container-low p-space-sm font-label-xs text-label-xs text-on-surface-variant">
+                <span className="font-bold text-on-surface">{selectedMarket.name}</span>
+                <span>· {selectedMarket.state.name} ·</span>
+                <DistrictLine
+                  district={selectedMarket.district}
+                  district_status={selectedMarket.district_status}
+                  source_district_label={selectedMarket.source_district_label}
+                />
+                <VerificationChip status={selectedMarket.verification_status} />
+              </div>
+            ) : null}
+
             <SegmentedControl
               label="Forecast horizon"
               name="horizon"
@@ -64,78 +338,297 @@ export function ForecastPage() {
         </div>
 
         <div className="flex flex-col gap-space-md lg:col-span-8">
-          <Card aria-labelledby="projection-heading" className="flex flex-col gap-3">
-            <h2
-              id="projection-heading"
-              className="font-headline-sm text-headline-sm font-extrabold"
-            >
-              Projected modal price
-            </h2>
-            <DataState
-              state={forecast}
-              icon="query_stats"
-              skeleton={<Skeleton className="h-32 w-full" />}
-            >
-              {() => null}
-            </DataState>
-          </Card>
+          <DataState
+            state={forecastQuery}
+            icon="query_stats"
+            skeleton={
+              <div className="flex flex-col gap-space-md">
+                <SkeletonCard lines={4} />
+                <SkeletonCard lines={5} />
+              </div>
+            }
+            empty={
+              <Card aria-labelledby="empty-forecast-heading" className="flex flex-col gap-3">
+                <h2
+                  id="empty-forecast-heading"
+                  className="font-headline-sm text-headline-sm font-extrabold"
+                >
+                  Choose a mandi to check forecast availability
+                </h2>
+                <EmptyState
+                  icon="query_stats"
+                  title="No mandi selected yet"
+                  message={
+                    selectedCommodity
+                      ? `Choose a market on the left to inspect recent ${selectedCommodity.name} prices and see whether a 1-, 3-, or 7-day forecast is available.`
+                      : 'Choose a commodity and a market on the left to check forecast availability.'
+                  }
+                />
+              </Card>
+            }
+          >
+            {({ result }) => {
+              const unitLabel = formatUnitLabel(result.unit);
+              const isAvailable = result.status === 'available' && result.forecast !== null;
+              const forecast = result.forecast;
+              const selectedPoint =
+                forecast?.points.find((p) => String(p.horizon_days) === horizon) ??
+                forecast?.points[forecast.points.length - 1] ??
+                null;
+              const actualSeries = result.actuals?.series ?? [];
+              const lastActual =
+                actualSeries.length > 0 ? actualSeries[actualSeries.length - 1] : null;
+              const cutoffDate =
+                forecast?.cutoff_date ?? result.actuals?.last_observed_date ?? null;
 
-          <Card aria-labelledby="curve-heading" className="flex flex-col gap-3">
-            <h2 id="curve-heading" className="font-headline-sm text-headline-sm font-extrabold">
-              Price trajectory curve
-            </h2>
-            <div
-              className="relative h-44 w-full"
-              role="img"
-              aria-label="Forecast chart: no data available"
-            >
-              <svg
-                className="h-full w-full"
-                preserveAspectRatio="none"
-                viewBox="0 0 320 120"
-                aria-hidden="true"
-              >
-                {[20, 60, 100].map((y) => (
-                  <line
-                    key={y}
-                    x1="0"
-                    x2="320"
-                    y1={y}
-                    y2={y}
-                    stroke="#e1e3e1"
-                    strokeDasharray="3 3"
-                    strokeWidth="1"
-                  />
-                ))}
-              </svg>
-              <p className="absolute inset-0 flex items-center justify-center px-space-md text-center font-label-md text-label-md text-on-surface-variant">
-                No forecast to plot
-              </p>
-            </div>
-            <p className="font-label-xs text-label-xs text-on-surface-variant">
-              The curve will show past observations and the forecast with its uncertainty band for
-              the selected {horizon}-day horizon.
-            </p>
-          </Card>
+              if (!isAvailable || !selectedPoint) {
+                return (
+                  <>
+                    <Card
+                      aria-labelledby="unavailable-heading"
+                      className="flex flex-col gap-space-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2
+                          id="unavailable-heading"
+                          className="font-headline-sm text-headline-sm font-extrabold"
+                        >
+                          Forecast unavailable for {result.commodity.name} · {result.market.name}
+                        </h2>
+                        <Chip icon="block" tone="caution">
+                          Unavailable
+                        </Chip>
+                      </div>
+                      <p className="font-body-md text-body-md text-on-surface">
+                        {explainUnavailable(result)}
+                      </p>
+                      <p className="rounded-xl bg-surface-container-low p-space-sm font-label-sm text-label-sm text-on-surface-variant">
+                        <strong className="font-bold text-on-surface">API detail:</strong>{' '}
+                        {result.reason ?? 'Ineligible historical series.'}
+                      </p>
+                      <div className="flex flex-wrap gap-2 font-label-xs text-label-xs">
+                        <Chip icon="calendar_month">
+                          Observed days: {formatCount(result.eligibility.observed_days)} /{' '}
+                          {formatCount(result.eligibility.min_observed_days_required)} req
+                        </Chip>
+                        <Chip icon="percent">
+                          Coverage: {Math.round(result.eligibility.coverage_ratio * 100)}% (min{' '}
+                          {Math.round(result.eligibility.min_coverage_ratio_required * 100)}%)
+                        </Chip>
+                        <Chip icon="date_range">
+                          Longest gap: {formatCount(result.eligibility.max_gap_days)}d (max{' '}
+                          {formatCount(result.eligibility.max_gap_days_allowed)}d)
+                        </Chip>
+                      </div>
+                    </Card>
 
-          <EmptyState
-            icon="tune"
-            title="Key predictive drivers"
-            message="Drivers (arrivals, logistics, weather) are listed here only when a validated forecast explains them."
-          />
+                    {actualSeries.length > 0 ? (
+                      <Card aria-labelledby="curve-heading" className="flex flex-col gap-3">
+                        <h2
+                          id="curve-heading"
+                          className="font-headline-sm text-headline-sm font-extrabold"
+                        >
+                          Recorded historical prices (no forecast)
+                        </h2>
+                        <ForecastChart
+                          actualSeries={actualSeries}
+                          forecastPoints={[]}
+                          cutoffDate={cutoffDate}
+                          selectedHorizon={horizon}
+                          unitLabel={unitLabel}
+                        />
+                        <p className="font-label-xs text-label-xs text-on-surface-variant">
+                          Only actual historical observations are plotted above. Because this series
+                          did not meet eligibility checks, no predicted prices are drawn.
+                        </p>
+                      </Card>
+                    ) : null}
+                  </>
+                );
+              }
 
-          <Disclosure title="How forecast eligibility works" icon="verified">
-            <p>
-              A market forecast is offered only for a series with sufficient historical data,
-              adequate freshness and passing rolling-origin backtests against a baseline. Series
-              that do not qualify show a lower capability tier or "unavailable" instead of a number.
-              No model is trained or connected yet.
-            </p>
-          </Disclosure>
+              return (
+                <>
+                  <Card aria-labelledby="projection-heading" className="flex flex-col gap-space-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-col gap-0.5">
+                        <h2
+                          id="projection-heading"
+                          className="font-headline-sm text-headline-sm font-extrabold"
+                        >
+                          Estimated {selectedPoint.horizon_days}-day modal price
+                        </h2>
+                        <p className="font-label-xs text-label-xs text-on-surface-variant">
+                          {result.commodity.name} · {result.market.name}
+                          {result.market.state_name ? ` (${result.market.state_name})` : ''} ·{' '}
+                          {unitLabel}
+                        </p>
+                      </div>
+                      <Chip icon="event">Cutoff {formatDate(forecast.cutoff_date)}</Chip>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-3">
+                      <div className="flex flex-col gap-1 rounded-xl bg-tertiary-fixed/40 p-space-sm">
+                        <span className="font-label-xs text-label-xs font-bold uppercase tracking-wide text-on-tertiary-fixed-variant">
+                          Predicted (+{selectedPoint.horizon_days}d ·{' '}
+                          {formatDate(selectedPoint.target_date)})
+                        </span>
+                        <span className="font-headline-md text-headline-md font-extrabold text-on-surface">
+                          {formatRupees(selectedPoint.point_price)}
+                        </span>
+                        <span className="font-label-xs text-label-xs text-on-surface-variant">
+                          Estimate only (not guaranteed)
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1 rounded-xl bg-surface-container-low p-space-sm">
+                        <span className="font-label-xs text-label-xs font-bold uppercase tracking-wide text-on-surface-variant">
+                          80% uncertainty range
+                        </span>
+                        <span className="font-headline-sm text-headline-sm font-extrabold text-on-surface">
+                          {formatRupees(selectedPoint.lower_price)} –{' '}
+                          {formatRupees(selectedPoint.upper_price)}
+                        </span>
+                        <span className="font-label-xs text-label-xs text-on-surface-variant">
+                          ±{formatRupees(selectedPoint.interval_half_width)} historical error band
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-1 rounded-xl bg-surface-container-low p-space-sm">
+                        <span className="font-label-xs text-label-xs font-bold uppercase tracking-wide text-on-surface-variant">
+                          Last observed ({formatDate(forecast.cutoff_date)})
+                        </span>
+                        <span className="font-headline-sm text-headline-sm font-extrabold text-primary">
+                          {lastActual ? formatRupees(lastActual.modal_price) : '—'}
+                        </span>
+                        <span className="font-label-xs text-label-xs text-on-surface-variant">
+                          Historical actual modal price
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1 font-label-xs text-label-xs">
+                      {forecast.points.map((pt) => {
+                        const active = String(pt.horizon_days) === horizon;
+                        return (
+                          <button
+                            key={pt.horizon_days}
+                            type="button"
+                            onClick={() => setHorizon(String(pt.horizon_days))}
+                            className={`rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                              active
+                                ? 'bg-primary-container font-bold text-on-primary'
+                                : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high'
+                            }`}
+                          >
+                            +{pt.horizon_days}d ({formatDate(pt.target_date)}):{' '}
+                            {formatRupees(pt.point_price)}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="font-label-xs text-label-xs text-on-surface-variant">
+                      <strong className="font-semibold text-on-surface">Method selected:</strong>{' '}
+                      {describeBaseline(selectedPoint.selected_model)} ({forecast.model_version}).
+                    </p>
+                  </Card>
+
+                  <Card aria-labelledby="curve-heading" className="flex flex-col gap-3">
+                    <h2
+                      id="curve-heading"
+                      className="font-headline-sm text-headline-sm font-extrabold"
+                    >
+                      Price trajectory curve (actuals vs estimate)
+                    </h2>
+                    <ForecastChart
+                      actualSeries={actualSeries}
+                      forecastPoints={forecast.points}
+                      cutoffDate={forecast.cutoff_date}
+                      selectedHorizon={horizon}
+                      unitLabel={unitLabel}
+                    />
+                    <p className="font-label-xs text-label-xs text-on-surface-variant">
+                      Solid green shows observed daily median prices up to{' '}
+                      {formatDate(forecast.cutoff_date)}; missing market days remain blank. Dashed
+                      amber shows statistical estimates for +1, +3 and +7 days inside an 80% error
+                      band derived strictly from past errors.
+                    </p>
+                  </Card>
+
+                  <Card aria-labelledby="backtest-heading" className="flex flex-col gap-space-sm">
+                    <h2
+                      id="backtest-heading"
+                      className="font-headline-sm text-headline-sm font-extrabold"
+                    >
+                      Measured historical accuracy (+{selectedPoint.horizon_days}-day checks)
+                    </h2>
+                    <p className="font-body-sm text-body-sm text-on-surface-variant">
+                      Tested chronologically across{' '}
+                      <strong className="text-on-surface">
+                        {formatCount(selectedPoint.backtest.evaluated_count)} past dates
+                      </strong>{' '}
+                      without looking ahead or filling missing days:
+                    </p>
+                    <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-3">
+                      <div className="rounded-xl bg-surface-container-low p-space-sm">
+                        <div className="font-label-xs text-label-xs text-on-surface-variant">
+                          Typical miss (MAE / WAPE)
+                        </div>
+                        <div className="font-label-lg text-label-lg font-extrabold text-on-surface">
+                          {formatRupees(selectedPoint.backtest.mae)} (
+                          {selectedPoint.backtest.wape_pct}%)
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-surface-container-low p-space-sm">
+                        <div className="font-label-xs text-label-xs text-on-surface-variant">
+                          Larger-swing error (RMSE)
+                        </div>
+                        <div className="font-label-lg text-label-lg font-extrabold text-on-surface">
+                          {formatRupees(selectedPoint.backtest.rmse)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-surface-container-low p-space-sm">
+                        <div className="font-label-xs text-label-xs text-on-surface-variant">
+                          80% band hit rate
+                        </div>
+                        <div className="font-label-lg text-label-lg font-extrabold text-on-surface">
+                          {selectedPoint.backtest.pi80_coverage_pct !== null
+                            ? `${selectedPoint.backtest.pi80_coverage_pct}%`
+                            : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Disclosure
+                    title="Eligibility checks, data quality & disclosures"
+                    icon="verified"
+                  >
+                    <div className="flex flex-col gap-2">
+                      <p>
+                        Clean observed days:{' '}
+                        <strong>{formatCount(result.eligibility.observed_days)}</strong> (
+                        {Math.round(result.eligibility.coverage_ratio * 100)}% span coverage, max
+                        gap {formatCount(result.eligibility.max_gap_days)} days, screened{' '}
+                        {formatCount(result.eligibility.screened_unit_anomaly_rows)} unit-scale
+                        anomaly row(s)).
+                      </p>
+                      <ul className="list-disc pl-5">
+                        {result.disclosures.map((note) => (
+                          <li key={note}>{note}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </Disclosure>
+                </>
+              );
+            }}
+          </DataState>
 
           <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2">
-            <LinkButton to="/compare" icon="compare_arrows" variant="primary">
-              Compare mandis
+            <LinkButton to="/dashboard" icon="dashboard" variant="primary">
+              Compare mandis &amp; history
             </LinkButton>
             <UnavailableAction
               icon="notifications_active"

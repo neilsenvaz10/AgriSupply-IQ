@@ -54,7 +54,7 @@ export const NAV_ITEMS = [
     icon: 'query_stats',
     path: '/forecast',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: null,
   },
   {

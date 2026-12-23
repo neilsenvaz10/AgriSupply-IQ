@@ -149,6 +149,35 @@ export function useMandiSummary(
 }
 
 /**
+ * Causal 1-, 3-, and 7-day mandi price forecast (`GET /api/v1/forecasts/mandi`). Disabled until
+ * both a commodity and a market are chosen. Historical actuals and model estimates stay separated.
+ *
+ * @param {{ commodityId?: string, marketId?: string, horizons?: string, asOfDate?: string, windowDays?: number }} filters
+ * @param {{ enabled?: boolean, unavailableReason?: string }} [options]
+ */
+export function useMandiForecast(
+  { commodityId = '', marketId = '', horizons = '1,3,7', asOfDate = '', windowDays = 90 },
+  { enabled = true, unavailableReason = 'Choose a commodity and mandi first.' } = {},
+) {
+  const params = {
+    commodity_id: commodityId,
+    market_id: marketId,
+    horizons,
+    as_of_date: asOfDate,
+    window_days: windowDays,
+  };
+  const ready = enabled && Boolean(commodityId && marketId);
+  return useApiQuery(
+    JSON.stringify(['mandi-forecast', params]),
+    async (client, signal) => {
+      const { data, meta } = await historical.mandiForecast(client, params, signal);
+      return { result: data, meta };
+    },
+    { enabled: ready, unavailableReason },
+  );
+}
+
+/**
  * Historical STATE-level observations (a state as a whole, never a mandi), server-side paginated.
  * Disabled until the request is valid: a window of at most 366 days and a state or a commodity.
  *

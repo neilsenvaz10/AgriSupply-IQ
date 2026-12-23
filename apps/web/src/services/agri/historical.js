@@ -81,6 +81,27 @@ const V = {
     }
     return v;
   },
+  horizons: (v, name) => {
+    if (typeof v !== 'string' || !v.trim()) {
+      throw invalid(`"${name}" must list one or more of 1, 3, 7.`);
+    }
+    const unique = new Set();
+    for (const part of v.split(',')) {
+      const token = part.trim();
+      if (token !== '1' && token !== '3' && token !== '7') {
+        throw invalid(`"${name}" supports only horizons 1, 3, 7.`);
+      }
+      unique.add(Number(token));
+    }
+    return [...unique].sort((a, b) => a - b).join(',');
+  },
+  windowDays: (v, name) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 7 || n > MAX_RANGE_DAYS) {
+      throw invalid(`"${name}" must be a whole number from 7 to ${MAX_RANGE_DAYS}.`);
+    }
+    return String(n);
+  },
 };
 
 /** Allowed query parameters per endpoint and how each is validated. */
@@ -159,6 +180,16 @@ const ENDPOINTS = {
       cursor: V.cursor,
     },
   },
+  mandiForecast: {
+    path: '/forecasts/mandi',
+    params: {
+      commodity_id: V.uuid,
+      market_id: V.uuid,
+      horizons: V.horizons,
+      as_of_date: V.date,
+      window_days: V.windowDays,
+    },
+  },
   coverage: { path: '/coverage', params: {} },
   sources: { path: '/sources', params: {} },
   unresolved: { path: '/geography/unresolved', params: {} },
@@ -189,6 +220,9 @@ export function buildPath(endpoint, params = {}, path = {}) {
   }
   if (endpoint === 'latestMandiPrices' && !query.get('commodity_id')) {
     throw invalid('A commodity is required for the latest observation of each mandi.');
+  }
+  if (endpoint === 'mandiForecast' && (!query.get('commodity_id') || !query.get('market_id'))) {
+    throw invalid('Both a commodity and a market are required for a mandi forecast.');
   }
   if (
     endpoint === 'mandiPrices' ||
@@ -402,6 +436,49 @@ export function checkSummaryData(data) {
 }
 
 /**
+ * Validates the shape of `/forecasts/mandi` `data` so forecasts and historical actuals stay distinct
+ * and non-live.
+ *
+ * @param {unknown} data
+ */
+export function checkForecastData(data) {
+  if (typeof data !== 'object' || data === null) {
+    throw new Error('mandi forecast payload is not an object');
+  }
+  const d = /** @type {Record<string, any>} */ (data);
+  if (d['status'] !== 'available' && d['status'] !== 'unavailable') {
+    throw new Error('mandi forecast status must be available or unavailable');
+  }
+  if (typeof d['eligibility'] !== 'object' || d['eligibility'] === null) {
+    throw new Error('mandi forecast eligibility is missing');
+  }
+  if (
+    typeof d['actuals'] !== 'object' ||
+    d['actuals'] === null ||
+    !Array.isArray(d['actuals'].series)
+  ) {
+    throw new Error('mandi forecast actuals series is missing');
+  }
+  if (!Array.isArray(d['disclosures'])) {
+    throw new Error('mandi forecast disclosures are missing');
+  }
+  if (d['status'] === 'available') {
+    const f = d['forecast'];
+    if (typeof f !== 'object' || f === null) {
+      throw new Error('mandi forecast block is missing when status is available');
+    }
+    if (f['is_live_forecast'] !== false) {
+      throw new Error('forecast must not claim to be a live forecast');
+    }
+    if (typeof f['cutoff_date'] !== 'string' || !Array.isArray(f['points'])) {
+      throw new Error('mandi forecast points or cutoff_date are missing');
+    }
+  } else if (d['forecast'] !== null) {
+    throw new Error('unavailable forecast must not contain forecast numbers');
+  }
+}
+
+/**
  * @param {import('../api/client').ApiClient} client
  * @param {keyof typeof ENDPOINTS} endpoint
  * @param {Record<string, unknown>} params
@@ -422,6 +499,7 @@ async function request(client, endpoint, params, { list, signal, id }) {
       }
       if (endpoint === 'latestMandiPrices') checkLatestMeta(envelope.meta);
       if (endpoint === 'mandiPriceSummary') checkSummaryData(envelope.data);
+      if (endpoint === 'mandiForecast') checkForecastData(envelope.data);
       return envelope;
     },
     signal,
@@ -440,6 +518,7 @@ export const historical = {
   mandiPrices: (c, p = {}, signal) => request(c, 'mandiPrices', p, { list: true, signal }),
   mandiPriceSummary: (c, p = {}, signal) =>
     request(c, 'mandiPriceSummary', p, { list: false, signal }),
+  mandiForecast: (c, p = {}, signal) => request(c, 'mandiForecast', p, { list: false, signal }),
   statePrices: (c, p = {}, signal) => request(c, 'statePrices', p, { list: true, signal }),
   latestMandiPrices: (c, p = {}, signal) =>
     request(c, 'latestMandiPrices', p, { list: true, signal }),
