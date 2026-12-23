@@ -203,12 +203,46 @@ describe.runIf(state.migrated || requireDatabase)(
 );
 
 describe.runIf(state.hasData || requireData)('historical market API on the imported data', () => {
-  it('reports the exact imported coverage, with date ranges and geography verification counts', async () => {
-    const { data } = (await api('/api/v1/coverage')).body;
+  it('reports the exact imported coverage, preserving historical baseline and tracking verified API updates', async () => {
+    const truth = (
+      await direct.query(`
+        SELECT
+          count(*) FILTER (WHERE o.is_historical_snapshot = true)::int AS hist_obs,
+          count(*) FILTER (WHERE o.is_historical_snapshot = false)::int AS api_obs,
+          count(*)::int AS total_obs,
+          min(o.observed_date)::text AS first_date,
+          max(o.observed_date)::text AS last_date,
+          max(o.observed_date) FILTER (WHERE o.is_historical_snapshot = true)::text AS hist_last_date,
+          max(o.observed_date) FILTER (WHERE o.is_historical_snapshot = false)::text AS api_last_date,
+          count(*) FILTER (
+            WHERE o.is_historical_snapshot = true
+              AND o.market_id IN (SELECT id FROM markets WHERE district_id IS NULL)
+          )::int AS hist_unresolved_obs,
+          count(*) FILTER (
+            WHERE o.market_id IN (SELECT id FROM markets WHERE district_id IS NULL)
+          )::int AS total_unresolved_obs,
+          (SELECT count(*)::int FROM district_aliases WHERE resolution_status <> 'resolved') AS unresolved_district_labels,
+          (SELECT count(*)::int FROM district_aliases da
+             JOIN data_sources ds ON ds.id = da.source_id
+            WHERE da.resolution_status <> 'resolved'
+              AND ds.source_type <> 'government_api') AS hist_unresolved_district_labels
+        FROM mandi_observations o
+      `)
+    ).rows[0];
+
+    // Historical-only baseline must remain completely intact after OGD API imports.
+    expect(truth.hist_obs).toBe(735461);
+    expect(truth.hist_last_date).toBe('2025-06-11');
+    expect(truth.hist_unresolved_obs).toBe(86427);
+    expect(truth.hist_unresolved_district_labels).toBe(49);
+    expect(truth.total_obs).toBe(735461 + truth.api_obs);
+
+    const res = await api('/api/v1/coverage');
+    const { data, meta } = res.body;
     expect(data.granularities.mandi_daily).toMatchObject({
-      observations: 735461,
+      observations: truth.total_obs,
       first_date: '2023-06-06',
-      last_date: '2025-06-11',
+      last_date: truth.last_date,
       markets: 1610,
       states: 25,
       commodities: 5,
@@ -234,16 +268,36 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     expect(data.geography).toMatchObject({
       markets_unverified: 1610,
       markets_with_unresolved_district: 213,
-      mandi_observations_in_unresolved_district_markets: 86427,
-      unresolved_district_labels: 49,
+      mandi_observations_in_unresolved_district_markets: truth.total_unresolved_obs,
+      unresolved_district_labels: truth.unresolved_district_labels,
       unresolved_state_labels: 1,
     });
+    const historicalTotal =
+      truth.hist_obs +
+      data.granularities.state_daily.observations +
+      data.granularities.national_monthly.observations +
+      data.granularities.wpi_monthly_index.observations;
+    expect(historicalTotal).toBe(2698327);
     const total =
       data.granularities.mandi_daily.observations +
       data.granularities.state_daily.observations +
       data.granularities.national_monthly.observations +
       data.granularities.wpi_monthly_index.observations;
-    expect(total).toBe(2698327);
+    expect(total).toBe(2698327 + truth.api_obs);
+
+    expect(meta.freshness).toEqual(data.freshness);
+    expect(data.freshness).toMatchObject({
+      is_live: false,
+      has_verified_api_updates: truth.api_obs > 0,
+      historical_last_date: '2025-06-11',
+      api_last_date: truth.api_last_date,
+    });
+    if (truth.api_obs > 0) {
+      expect(['fresh_api_updates', 'stale_api_updates']).toContain(data.freshness.tier);
+      expect(data.freshness.has_fresh_updates).toBe(data.freshness.tier === 'fresh_api_updates');
+      expect(data.freshness.api_age_days).toBeGreaterThanOrEqual(0);
+      expect(data.freshness.last_api_import_at).toBeTruthy();
+    }
   });
 
   it('lists all 1,610 markets and every one is "unverified"', async () => {
@@ -256,7 +310,30 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     expect(unresolved.every((m) => typeof m.source_district_label === 'string')).toBe(true);
   });
 
-  it('reports Gao as unresolved and the 49 unresolved district labels with their row counts', async () => {
+  it('reports Gao as unresolved and all unresolved district labels dynamically while preserving historical counts', async () => {
+    const histTruth = (
+      await direct.query(`
+        SELECT o.source_state_label, o.source_district_label, count(*)::int AS observations
+          FROM mandi_observations o
+         WHERE o.is_historical_snapshot = true
+           AND o.market_id IN (SELECT id FROM markets WHERE district_id IS NULL)
+         GROUP BY 1, 2
+      `)
+    ).rows;
+    expect(histTruth).toHaveLength(49);
+    expect(histTruth.reduce((a, d) => a + d.observations, 0)).toBe(86427);
+
+    const allTruth = (
+      await direct.query(`
+        SELECT o.source_state_label, o.source_district_label,
+               count(*)::int AS observations, count(DISTINCT o.market_id)::int AS markets
+          FROM mandi_observations o
+         WHERE o.market_id IN (SELECT id FROM markets WHERE district_id IS NULL)
+         GROUP BY 1, 2
+         ORDER BY 3 DESC, 1, 2
+      `)
+    ).rows;
+
     const { data } = (await api('/api/v1/geography/unresolved')).body;
     expect(data.states).toHaveLength(1);
     expect(data.states[0]).toMatchObject({
@@ -264,13 +341,23 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
       status: 'unresolved',
       rows_quarantined: 4,
     });
-    expect(data.districts).toHaveLength(49);
+    expect(data.districts).toHaveLength(allTruth.length);
+    expect(data.districts.length).toBeGreaterThanOrEqual(49);
+    expect(data.districts).toEqual(
+      allTruth.map((r) => ({
+        source_state_label: r.source_state_label,
+        source_district_label: r.source_district_label,
+        status: 'unresolved',
+        observations: r.observations,
+        markets: r.markets,
+      })),
+    );
     expect(
       data.districts.reduce(
         (/** @type {number} */ a, /** @type {any} */ d) => a + d.observations,
         0,
       ),
-    ).toBe(86427);
+    ).toBe(allTruth.reduce((a, r) => a + r.observations, 0));
     // Unresolved labels are reported, never invented into districts.
     const districts = await allPages('/api/v1/districts');
     expect(districts).toHaveLength(763);
@@ -531,11 +618,25 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
   });
 
   it('lists the commodity catalog with observed coverage per granularity', async () => {
+    const truth = (
+      await direct.query(`
+        SELECT
+          count(*) FILTER (WHERE is_historical_snapshot = true)::int AS hist_obs,
+          count(*) FILTER (WHERE is_historical_snapshot = false)::int AS api_obs,
+          count(*)::int AS total_obs
+        FROM mandi_observations
+      `)
+    ).rows[0];
+    expect(truth.hist_obs).toBe(735461);
+    expect(truth.total_obs).toBe(735461 + truth.api_obs);
+
     const all = await allPages('/api/v1/commodities');
     expect(all).toHaveLength(434);
     const withMandi = all.filter((c) => c.coverage.mandi_daily.observations > 0);
     expect(withMandi).toHaveLength(5);
-    expect(withMandi.reduce((a, c) => a + c.coverage.mandi_daily.observations, 0)).toBe(735461);
+    expect(withMandi.reduce((a, c) => a + c.coverage.mandi_daily.observations, 0)).toBe(
+      truth.total_obs,
+    );
     expect(all.reduce((a, c) => a + c.coverage.state_daily.observations, 0)).toBe(1953793);
     expect(all.reduce((a, c) => a + c.coverage.national_monthly.observations, 0)).toBe(2800);
     const empty = all.find(
@@ -547,6 +648,93 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
         first_date: null,
         last_date: null,
       });
+  });
+
+  it('verifies imported OGD Potato observations, source provenance, and freshness metadata without disturbing historical records', async () => {
+    const ogdTruth = (
+      await direct.query(`
+        SELECT
+          count(*)::int AS n,
+          count(DISTINCT o.market_id)::int AS markets,
+          min(o.observed_date)::text AS first_date,
+          max(o.observed_date)::text AS last_date
+        FROM mandi_observations o
+        JOIN data_sources ds ON ds.id = o.source_id
+        WHERE ds.code = 'ogd_mandi_daily_prices_api'
+          AND o.is_historical_snapshot = false
+      `)
+    ).rows[0];
+    if (ogdTruth.n === 0) return;
+
+    const sourcesRes = await api('/api/v1/sources');
+    expect(sourcesRes.status).toBe(200);
+    const ogdSource = sourcesRes.body.data.find(
+      (/** @type {any} */ s) => s.code === 'ogd_mandi_daily_prices_api',
+    );
+    expect(ogdSource).toBeDefined();
+    expect(ogdSource.source_type).toBe('government_api');
+    expect(ogdSource.initial_load.accepted).toBeGreaterThanOrEqual(94);
+    expect(ogdSource.observations.count).toBe(ogdTruth.n);
+    expect(ogdSource.observations.last_date).toBe(ogdTruth.last_date);
+    expect(sourcesRes.body.meta.freshness).toMatchObject({
+      is_live: false,
+      has_verified_api_updates: true,
+      api_last_date: ogdTruth.last_date,
+    });
+
+    const potato = (await api('/api/v1/commodities?q=Potato&limit=10')).body.data.find(
+      (/** @type {any} */ c) => c.name === 'Potato',
+    );
+    expect(potato).toBeDefined();
+
+    const summaryRes = await api(
+      `/api/v1/mandi-prices/summary?commodity_id=${potato.id}&from=2026-12-22&to=2026-12-22`,
+    );
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.meta).toMatchObject({
+      is_live: false,
+      freshness: {
+        is_live: false,
+        has_verified_api_updates: true,
+        api_last_date: '2026-12-22',
+      },
+    });
+    expect(summaryRes.body.data.summary).toMatchObject({
+      observation_count: 94,
+      market_count: 93,
+      avg_modal_price: 3848.3,
+      min_price: 700,
+      max_price: 6500,
+      first_observed_date: '2026-12-22',
+      last_observed_date: '2026-12-22',
+      price_currency: 'INR',
+      price_unit: 'quintal',
+      unit_basis: 'assumed_from_documentation',
+      mixed_units: false,
+      sources: [
+        {
+          code: 'ogd_mandi_daily_prices_api',
+          name: expect.stringContaining('data.gov.in'),
+        },
+      ],
+    });
+
+    const rowsRes = await api(
+      `/api/v1/mandi-prices?commodity_id=${potato.id}&from=2026-12-22&to=2026-12-22&limit=100`,
+    );
+    expect(rowsRes.status).toBe(200);
+    expect(rowsRes.body.data).toHaveLength(94);
+    for (const r of rowsRes.body.data) {
+      expect(r.observed_date).toBe('2026-12-22');
+      expect(r.price_currency).toBe('INR');
+      expect(r.price_unit).toBe('quintal');
+      expect(r.unit_basis).toBe('assumed_from_documentation');
+      expect(r.provenance).toMatchObject({
+        source_code: 'ogd_mandi_daily_prices_api',
+        is_historical_snapshot: false,
+        is_synthetic: false,
+      });
+    }
   });
 
   it('answers wide requests within a sensible time (state table, 366-day window, 500 rows)', async () => {

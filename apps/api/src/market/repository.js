@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { rows } from './db.js';
 import { encodeCursor, invalid, likeEscape } from './params.js';
-import { day, num, stateMappingStatus } from './policy.js';
+import { classifyMandiFreshness, day, num, stateMappingStatus } from './policy.js';
 
 /**
  * Parameterized, read-only SQL for the historical market endpoints.
@@ -475,7 +475,10 @@ export async function getMandiPricesSummary(c, p) {
             min(o.min_price) AS min_price,
             max(o.max_price) AS max_price,
             min(o.observed_date)::text AS first_observed_date,
-            max(o.observed_date)::text AS last_observed_date
+            max(o.observed_date)::text AS last_observed_date,
+            max(o.observed_date) FILTER (WHERE o.is_historical_snapshot)::text AS historical_last_date,
+            count(*) FILTER (WHERE NOT o.is_historical_snapshot)::int AS api_observation_count,
+            max(o.observed_date) FILTER (WHERE NOT o.is_historical_snapshot)::text AS api_last_date
        FROM mandi_observations o
        JOIN markets m ON m.id = o.market_id
        ${w.sql()}`,
@@ -510,8 +513,18 @@ export async function getMandiPricesSummary(c, p) {
   const count = agg?.observation_count ?? 0;
   const mixedUnits = unitRows.length > 1;
   const singleUnit = unitRows.length === 1 ? unitRows[0] : null;
+  const hasApiUpdates = Number(agg?.api_observation_count ?? 0) > 0;
+  const freshness = classifyMandiFreshness({
+    hasApiUpdates,
+    latestHistoricalDate:
+      agg?.historical_last_date ??
+      (hasApiUpdates ? null : count === 0 ? null : agg.last_observed_date),
+    latestApiDate: agg?.api_last_date ?? null,
+    lastApiImportAt: null,
+  });
 
   return {
+    freshness,
     summary: {
       observation_count: count,
       market_count: agg?.market_count ?? 0,
@@ -799,7 +812,10 @@ export async function sourcesOverview(c) {
   );
   const files = await rows(
     c,
-    `SELECT id, source_id, file_name, file_sha256, size_bytes, registered_at FROM source_files ORDER BY registered_at`,
+    `SELECT id, source_id, file_name, file_sha256, size_bytes,
+            dataset_version, reported_period_start::text AS reported_period_start,
+            reported_period_end::text AS reported_period_end, registered_at
+       FROM source_files ORDER BY registered_at`,
   );
   const runs = await rows(
     c,
@@ -845,6 +861,9 @@ export async function sourcesOverview(c) {
           file_name: f.file_name,
           sha256: f.file_sha256,
           size_bytes: num(f.size_bytes),
+          dataset_version: f.dataset_version ?? null,
+          reported_period_start: f.reported_period_start ?? null,
+          reported_period_end: f.reported_period_end ?? null,
           registered_at: f.registered_at,
         })),
       initial_load: firstDone
@@ -921,7 +940,50 @@ export async function coverageSummary(c) {
     c,
     `SELECT code, label, dimension, kg_per_unit FROM measurement_units ORDER BY code`,
   );
+  const apiSources = await rows(
+    c,
+    `SELECT id FROM data_sources WHERE source_type = 'government_api'`,
+  );
+  const apiSourceIds = apiSources.map((s) => s.id);
+  let apiStats = { n: 0, first: null, last: null };
+  let lastApiImportAt = null;
+  let historicalLast = mandi.last;
+  if (apiSourceIds.length > 0) {
+    const [apiAgg] = await rows(
+      c,
+      `SELECT count(*)::int AS n, min(observed_date)::text AS first, max(observed_date)::text AS last
+         FROM mandi_observations
+        WHERE source_id = ANY($1::uuid[]) AND is_historical_snapshot = false`,
+      [apiSourceIds],
+    );
+    apiStats = apiAgg ?? apiStats;
+    const [runAgg] = await rows(
+      c,
+      `SELECT max(finished_at)::text AS last_import_at
+         FROM ingestion_runs
+        WHERE source_id = ANY($1::uuid[]) AND status IN ('succeeded', 'succeeded_with_rejections')`,
+      [apiSourceIds],
+    );
+    lastApiImportAt = runAgg?.last_import_at ?? null;
+    if (Number(apiStats.n ?? 0) > 0) {
+      const [histAgg] = await rows(
+        c,
+        `SELECT max(observed_date)::text AS last
+           FROM mandi_observations
+          WHERE source_id <> ALL($1::uuid[]) AND is_historical_snapshot = true`,
+        [apiSourceIds],
+      );
+      historicalLast = histAgg?.last ?? null;
+    }
+  }
+  const freshness = classifyMandiFreshness({
+    hasApiUpdates: Number(apiStats.n ?? 0) > 0,
+    latestHistoricalDate: historicalLast,
+    latestApiDate: apiStats.last ?? null,
+    lastApiImportAt,
+  });
   return {
+    freshness,
     granularities: {
       mandi_daily: {
         observations: mandi.n,

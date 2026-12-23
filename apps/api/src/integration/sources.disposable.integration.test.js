@@ -191,6 +191,9 @@ describe.runIf(guard.ok)(
         observations: null,
         assumptions: [],
       });
+      expect(res.body.meta.is_live).toBe(false);
+      expect(res.body.meta.freshness.tier).toBe('stale_api_updates');
+      expect(res.body.meta.freshness.has_fresh_updates).toBe(false);
       expect(JSON.stringify(res.body)).not.toMatch(/api-key=|password=|postgresql:\/\//i);
     });
   },

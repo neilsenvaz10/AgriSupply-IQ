@@ -8,6 +8,7 @@ import {
   GRANULARITY,
   MARKET_VERIFICATION_NOTE,
   UNIT_NOTES,
+  classifyMandiFreshness,
 } from '../market/policy.js';
 import * as repo from '../market/repository.js';
 import { methodNotAllowed } from '../middleware/methodNotAllowed.js';
@@ -211,7 +212,10 @@ export function createMarketRouter(pool, options = {}) {
       to: { ...rule.date(), required: true },
     });
     requireWindow(p['from'], p['to']);
-    const data = await readOnly(pool, (c) => repo.getMandiPricesSummary(c, /** @type {any} */ (p)));
+    const result = await readOnly(pool, (c) =>
+      repo.getMandiPricesSummary(c, /** @type {any} */ (p)),
+    );
+    const { freshness, ...data } = result;
     res.json({
       data,
       meta: meta(GRANULARITY.MANDI, {
@@ -224,6 +228,7 @@ export function createMarketRouter(pool, options = {}) {
           market_id: p['market_id'] ?? null,
           district_status: p['district_status'] ?? null,
         },
+        freshness,
         aggregation_note:
           'Aggregates over observed mandi_daily rows only (unweighted arithmetic mean across matching rows per day and across the window). Missing days are omitted, never interpolated, and state/national series are never mixed.',
       }),
@@ -347,9 +352,40 @@ export function createMarketRouter(pool, options = {}) {
   // ------------------------------------------------------------------ provenance and coverage
   get('/sources', async (_req, res) => {
     const data = await sources.get();
+    const apiSources = data.filter(
+      (s) => s.source_type === 'government_api' && s.observations && s.observations.count > 0,
+    );
+    const historicalSources = data.filter(
+      (s) => s.source_type !== 'government_api' && s.observations && s.observations.count > 0,
+    );
+    const latestApiDate =
+      apiSources
+        .map((s) => s.observations?.last_date)
+        .filter(Boolean)
+        .sort()
+        .at(-1) ?? null;
+    const latestHistoricalDate =
+      historicalSources
+        .map((s) => s.observations?.last_date)
+        .filter(Boolean)
+        .sort()
+        .at(-1) ?? null;
+    const lastApiImportAt =
+      apiSources
+        .map((s) => s.last_completed_run_at)
+        .filter(Boolean)
+        .sort()
+        .at(-1) ?? null;
+    const freshness = classifyMandiFreshness({
+      hasApiUpdates: apiSources.length > 0,
+      latestHistoricalDate,
+      latestApiDate,
+      lastApiImportAt,
+    });
     res.json({
       data,
       meta: meta('provenance', {
+        freshness,
         note: 'initial_load sums the first completed load of each source (an interrupted attempt and its resume count as one). Later runs only re-checked the same files.',
       }),
     });
@@ -361,6 +397,7 @@ export function createMarketRouter(pool, options = {}) {
       data,
       meta: meta('coverage', {
         ...geographyMeta,
+        freshness: data.freshness,
         provisional_mappings: [
           'Keralam is mapped to Kerala provisionally; confirm against an authoritative source.',
         ],
