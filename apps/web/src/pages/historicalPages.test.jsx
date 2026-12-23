@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { NAV_ITEMS } from '../app/navigation';
+import { createFakeAuth, SIGNED_IN } from '../test/fakeAuth';
 import {
   COMMODITIES,
   COVERAGE,
@@ -187,6 +188,24 @@ describe('Dashboard (historical mandi prices)', () => {
         ),
       ).toBe(true),
     );
+    await waitFor(() => expect(selectLabelled('District')).toBeEnabled());
+
+    choose(selectLabelled('District'), id(31));
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+          (u) =>
+            u.searchParams.get('state_id') === id(11) &&
+            u.searchParams.get('district_id') === id(31),
+        ),
+      ).toBe(true),
+    );
+    expect(
+      callsTo(fetchImpl, '/api/v1/mandi-prices').some(
+        (u) =>
+          u.searchParams.get('state_id') === id(11) && u.searchParams.get('district_id') === id(31),
+      ),
+    ).toBe(true);
 
     choose(selectLabelled('District status'), 'unresolved');
     await waitFor(() =>
@@ -1100,7 +1119,7 @@ describe('responsive navigation regression on the integrated pages', () => {
         within(mobile)
           .getAllByRole('link')
           .map((l) => l.getAttribute('href')),
-      ).toEqual(['/dashboard', '/markets', '/allocate', '/assistant', '/profile']);
+      ).toEqual(['/dashboard', '/markets', '/forecast', '/commodities', '/profile']);
       expect(screen.getByRole('button', { name: 'Open menu' })).toBeInTheDocument();
       expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     },
@@ -1173,5 +1192,61 @@ describe('first-time user experience clarity (Milestone 10.5)', () => {
       name: /compare historical mandis on dashboard/i,
     });
     expect(link).toHaveAttribute('href', '/dashboard#quick-compare-heading');
+  });
+});
+
+describe('Saved farmer preferences and cascading filters on Dashboard (Milestone 13.6)', () => {
+  it('applies signed-in saved state, district, mandi and crop defaults and clears them immediately on sign-out', async () => {
+    const { service, emit } = createFakeAuth({ user: SIGNED_IN });
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/me': () => ({
+          body: {
+            data: {
+              state: { id: id(11), name: 'SYNTHETIC STATE ONE' },
+              district: { id: id(31), name: 'SYNTHETIC DISTRICT' },
+              market: { id: id(201), name: 'Synthetic Mandi A' },
+              commodities: [{ id: id(102), name: 'Testcrop Beta' }],
+              updated_at: '2026-12-23T10:00:00.000Z',
+            },
+            meta: { notice: 'Your saved preferences.' },
+          },
+        }),
+      }),
+    );
+
+    renderApp('/dashboard', { fetchImpl, auth: service });
+    expect(await screen.findByText(/saved farmer preferences applied/i)).toBeVisible();
+    await waitFor(() => expect(selectLabelled('State')).toHaveValue(id(11)));
+    await waitFor(() => expect(selectLabelled('District')).toHaveValue(id(31)));
+    await waitFor(() => expect(selectLabelled('Mandi')).toHaveValue(id(201)));
+    // Saved crop is state-level only (Testcrop Beta), so Dashboard keeps mandi-level Testcrop Alpha and discloses why.
+    expect(selectLabelled('Commodity')).toHaveValue(MANDI_ALPHA);
+    expect(screen.getByText(/Testcrop Beta.*state-level daily records only/i)).toBeVisible();
+
+    await waitFor(() =>
+      expect(
+        callsTo(fetchImpl, '/api/v1/mandi-prices/summary').some(
+          (u) =>
+            u.searchParams.get('state_id') === id(11) &&
+            u.searchParams.get('district_id') === id(31) &&
+            u.searchParams.get('market_id') === id(201),
+        ),
+      ).toBe(true),
+    );
+
+    // Changing State resets District and Mandi cleanly.
+    choose(selectLabelled('State'), id(12));
+    expect(selectLabelled('District')).toHaveValue('');
+    expect(selectLabelled('Mandi')).toHaveValue('');
+
+    // Clicking Use saved defaults restores saved preferences; signing out wipes them.
+    fireEvent.click(screen.getByRole('button', { name: /use saved defaults/i }));
+    await waitFor(() => expect(selectLabelled('State')).toHaveValue(id(11)));
+    emit(null);
+    await waitFor(() => expect(selectLabelled('State')).toHaveValue(''));
+    expect(selectLabelled('District')).toHaveValue('');
+    expect(selectLabelled('Mandi')).toHaveValue('');
+    expect(screen.queryByText(/saved farmer preferences/i)).not.toBeInTheDocument();
   });
 });

@@ -141,6 +141,7 @@ const ENDPOINTS = {
       market_id: V.uuid,
       commodity_id: V.uuid,
       state_id: V.uuid,
+      district_id: V.uuid,
       district_status: V.oneOf(['resolved', 'unresolved']),
       from: V.date,
       to: V.date,
@@ -153,10 +154,22 @@ const ENDPOINTS = {
     params: {
       commodity_id: V.uuid,
       state_id: V.uuid,
+      district_id: V.uuid,
       market_id: V.uuid,
       district_status: V.oneOf(['resolved', 'unresolved']),
       from: V.date,
       to: V.date,
+    },
+  },
+  eligibleForecastMarkets: {
+    path: '/forecasts/eligible-markets',
+    params: {
+      commodity_id: V.uuid,
+      state_id: V.uuid,
+      district_id: V.uuid,
+      q: V.text,
+      limit: V.limit,
+      cursor: V.cursor,
     },
   },
   latestMandiPrices: {
@@ -243,12 +256,12 @@ export function buildPath(endpoint, params = {}, path = {}) {
     } else {
       const filters =
         endpoint === 'mandiPrices'
-          ? ['market_id', 'commodity_id', 'state_id']
+          ? ['market_id', 'commodity_id', 'state_id', 'district_id']
           : ['commodity_id', 'state_id'];
       if (!filters.some((name) => query.get(name))) {
         throw invalid(
           endpoint === 'mandiPrices'
-            ? 'Give a market, a commodity or a state.'
+            ? 'Give a market, a commodity, a state or a district.'
             : 'Give a state or a commodity.',
         );
       }
@@ -519,6 +532,8 @@ export const historical = {
   mandiPriceSummary: (c, p = {}, signal) =>
     request(c, 'mandiPriceSummary', p, { list: false, signal }),
   mandiForecast: (c, p = {}, signal) => request(c, 'mandiForecast', p, { list: false, signal }),
+  eligibleForecastMarkets: (c, p = {}, signal) =>
+    request(c, 'eligibleForecastMarkets', p, { list: true, signal }),
   statePrices: (c, p = {}, signal) => request(c, 'statePrices', p, { list: true, signal }),
   latestMandiPrices: (c, p = {}, signal) =>
     request(c, 'latestMandiPrices', p, { list: true, signal }),

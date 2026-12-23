@@ -767,4 +767,32 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     }
     expect(paged).toEqual(names);
   });
+
+  it('filters mandi-prices and mandi-prices/summary by district_id cleanly against PostgreSQL', async () => {
+    const sample = await direct.query(`
+      SELECT o.commodity_id::text AS commodity_id,
+             m.state_id::text AS state_id,
+             m.district_id::text AS district_id,
+             o.observed_date::text AS d
+        FROM mandi_observations o
+        JOIN markets m ON m.id = o.market_id
+       WHERE m.district_id IS NOT NULL
+       LIMIT 1
+    `);
+    const row = sample.rows[0];
+    const [rowsRes, summaryRes] = await Promise.all([
+      api(
+        `/api/v1/mandi-prices?commodity_id=${row.commodity_id}&state_id=${row.state_id}&district_id=${row.district_id}&from=${row.d}&to=${row.d}&limit=20`,
+      ),
+      api(
+        `/api/v1/mandi-prices/summary?commodity_id=${row.commodity_id}&state_id=${row.state_id}&district_id=${row.district_id}&from=${row.d}&to=${row.d}`,
+      ),
+    ]);
+    expect(rowsRes.status).toBe(200);
+    expect(rowsRes.body.data.length).toBeGreaterThan(0);
+    expect(rowsRes.body.data.every((r) => r.district?.id === row.district_id)).toBe(true);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.meta.filters.district_id).toBe(row.district_id);
+    expect(summaryRes.body.data.summary.observation_count).toBeGreaterThan(0);
+  });
 });

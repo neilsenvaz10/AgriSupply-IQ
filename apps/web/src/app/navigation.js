@@ -1,9 +1,10 @@
 /**
  * Application navigation model. Every entry opens a real React page.
  *
- * Dashboard, Explore Markets and Commodities connect to the historical archive APIs; the
- * remaining feature screens are UI previews whose services do not exist yet, so they show
- * truthful "unavailable" states (`preview: true`).
+ * Dashboard, Explore Markets, Commodities, Price Forecasting and Profile connect to the backend APIs;
+ * the remaining feature screens are UI previews whose services do not exist yet, so they show
+ * truthful "unavailable" states (`preview: true`) inside the menu and sidebar while keeping the
+ * five-tab mobile bottom bar focused on working farmer journeys.
  *
  * Paths are generic: no state, mandi or crop names are ever part of a route. Selections
  * (commodity, geography, plan) will live in URL search params when the registries exist.
@@ -46,7 +47,7 @@ export const NAV_ITEMS = [
     path: '/commodities',
     group: 'main',
     preview: false,
-    tab: null,
+    tab: { order: 4, label: 'Commodities' },
   },
   {
     id: 'forecast',
@@ -55,7 +56,7 @@ export const NAV_ITEMS = [
     path: '/forecast',
     group: 'main',
     preview: false,
-    tab: null,
+    tab: { order: 3, label: 'Forecast', center: true },
   },
   {
     id: 'compare',
@@ -73,7 +74,7 @@ export const NAV_ITEMS = [
     path: '/allocate',
     group: 'main',
     preview: true,
-    tab: { order: 3, label: 'Allocate', center: true },
+    tab: null,
   },
   {
     id: 'simulate',
@@ -91,7 +92,7 @@ export const NAV_ITEMS = [
     path: '/assistant',
     group: 'main',
     preview: true,
-    tab: { order: 4, label: 'AI Copilot' },
+    tab: null,
   },
   {
     id: 'profile',

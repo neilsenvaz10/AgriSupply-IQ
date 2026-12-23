@@ -7,7 +7,7 @@ const focusRing =
 /**
  * One navigation entry (always a real link). Variants:
  *   rail  desktop sidebar        menu  mobile drawer        tab  bottom bar (Stitch pattern)
- * The Allocate tab is the raised circular centre action of the Stitch bottom bar.
+ * The Forecast tab is the raised circular centre action of the Stitch bottom bar.
  */
 /**
  * @param {{ item: import('../app/navigation').NavItem, variant: string, onNavigate?: () => void }} props

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CoverageOverview } from '../components/market/CoverageOverview';
 import { DataQualityPanel } from '../components/market/DataQualityPanel';
 import {
@@ -26,13 +27,17 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import {
   useCommodityCatalogue,
   useCoverage,
+  useDistricts,
   useMandiObservations,
   useMandiSummary,
+  useMarketDetail,
   useMarketDirectory,
+  useOptionalProfile,
   useStates,
 } from '../services/agri';
 import { addDays, formatCount, formatDate, formatRupees } from '../services/agri/format';
 import { MAX_RANGE_DAYS, spanDays } from '../services/agri/historical';
+import { useAuth } from '../services/auth/context';
 
 const DEFAULT_WINDOW_DAYS = 90;
 const OBSERVATION_LIMIT = 25;
@@ -46,6 +51,9 @@ function useDebounced(value, delayMs = 300) {
   }, [value, delayMs]);
   return debounced;
 }
+
+/** @param {Record<string, unknown>} obj @param {string} key */
+const hasOwn = (obj, key) => Object.hasOwn(obj, key);
 
 const DISTRICT_STATUS_OPTIONS = [
   { value: 'resolved', label: 'District resolved' },
@@ -76,19 +84,20 @@ function describeUnitProvenance(summary) {
 }
 
 /**
- * Historical Market Intelligence Dashboard (Milestone 10.1–10.3).
+ * Historical Market Intelligence Dashboard (Milestone 10.1–13.6).
  * Reads only verified historical mandi observations and summary endpoints (is_live: false).
  */
 export function DashboardPage() {
   useDocumentTitle('Dashboard');
 
-  const [selectedCommodityId, setSelectedCommodityId] = useState('');
-  const [stateId, setStateId] = useState('');
-  const [districtStatus, setDistrictStatus] = useState('');
-  const [marketSearch, setMarketSearch] = useState('');
-  const searchQuery = useDebounced(marketSearch.trim());
-  const [marketId, setMarketId] = useState('');
-  const [compareMarketId, setCompareMarketId] = useState('');
+  const auth = useAuth();
+  const profileQuery = useOptionalProfile();
+  const profile = profileQuery.status === 'ready' ? profileQuery.profile : null;
+
+  const [dismissProfileDefaults, setDismissProfileDefaults] = useState(false);
+  const [filterEdits, setFilterEdits] = useState(
+    /** @type {{ commodityId?: string, stateId?: string, districtId?: string, districtStatus?: string, marketSearch?: string, marketId?: string, compareMarketId?: string }} */ ({}),
+  );
   const [windowEdit, setWindowEdit] = useState(
     /** @type {{ from: string, to: string } | null} */ (null),
   );
@@ -96,7 +105,6 @@ export function DashboardPage() {
   const coverage = useCoverage();
   const states = useStates();
   const catalogue = useCommodityCatalogue();
-  const directory = useMarketDirectory({ stateId, districtStatus, q: searchQuery });
 
   const mandiCommodities = useMemo(
     () =>
@@ -105,19 +113,71 @@ export function DashboardPage() {
         : [],
     [catalogue],
   );
-  const stateOnlyCount = useMemo(
+  const stateOnlyCommodities = useMemo(
     () =>
       catalogue.status === 'ready'
         ? catalogue.data.items.filter(
             (c) =>
               c.coverage.mandi_daily.observations === 0 && c.coverage.state_daily.observations > 0,
-          ).length
-        : 0,
+          )
+        : [],
     [catalogue],
   );
 
+  const profileMandiCommodity = useMemo(() => {
+    if (!profile || mandiCommodities.length === 0) return null;
+    const byId = new Map(mandiCommodities.map((c) => [c.id, c]));
+    for (const c of profile.commodities ?? []) {
+      const hit = byId.get(c.id);
+      if (hit) return hit;
+    }
+    return null;
+  }, [profile, mandiCommodities]);
+
+  const savedNonMandiCrops = useMemo(() => {
+    if (!profile || !profile.commodities?.length || profileMandiCommodity) return [];
+    return profile.commodities.map((c) => c.name);
+  }, [profile, profileMandiCommodity]);
+
+  const useDefaults = Boolean(profile && !dismissProfileDefaults);
+  const stateId = hasOwn(filterEdits, 'stateId')
+    ? (filterEdits.stateId ?? '')
+    : useDefaults
+      ? (profile?.state?.id ?? '')
+      : '';
+  const districtId = hasOwn(filterEdits, 'districtId')
+    ? (filterEdits.districtId ?? '')
+    : useDefaults && !hasOwn(filterEdits, 'stateId')
+      ? (profile?.district?.id ?? '')
+      : '';
+  const marketId = hasOwn(filterEdits, 'marketId')
+    ? (filterEdits.marketId ?? '')
+    : useDefaults && !hasOwn(filterEdits, 'stateId') && !hasOwn(filterEdits, 'districtId')
+      ? (profile?.market?.id ?? '')
+      : '';
+  const districtStatus = filterEdits.districtStatus ?? '';
+  const marketSearch = filterEdits.marketSearch ?? '';
+  const searchQuery = useDebounced(marketSearch.trim());
+  const compareMarketId = filterEdits.compareMarketId ?? '';
+  const selectedCommodityId = hasOwn(filterEdits, 'commodityId')
+    ? (filterEdits.commodityId ?? '')
+    : useDefaults
+      ? (profileMandiCommodity?.id ?? '')
+      : '';
   const commodityId = selectedCommodityId || mandiCommodities[0]?.id || '';
   const commodity = mandiCommodities.find((c) => c.id === commodityId) ?? null;
+
+  const districts = useDistricts(stateId);
+  const directory = useMarketDirectory({
+    stateId,
+    districtId,
+    districtStatus,
+    q: searchQuery,
+  });
+  const inDirectory = directory.items.some((m) => m.id === marketId);
+  const marketDetailQuery = useMarketDetail(
+    marketId && directory.status === 'ready' && !inDirectory ? marketId : '',
+  );
 
   const cov = coverage.status === 'ready' ? coverage.data.coverage : null;
   const hasVerifiedApiUpdates = Boolean(cov?.freshness?.has_verified_api_updates);
@@ -137,6 +197,7 @@ export function DashboardPage() {
     {
       commodityId,
       stateId,
+      districtId,
       marketId,
       districtStatus,
       from: win?.from ?? '',
@@ -158,6 +219,7 @@ export function DashboardPage() {
     {
       commodityId,
       stateId,
+      districtId,
       marketId,
       districtStatus,
       from: win?.from ?? '',
@@ -179,21 +241,59 @@ export function DashboardPage() {
   }));
   const stateOptions =
     states.status === 'ready' ? states.data.items.map((s) => ({ value: s.id, label: s.name })) : [];
-  const marketOptions = directory.items.map((m) => ({
-    value: m.id,
-    label:
-      m.district_status === 'unresolved'
-        ? `${m.name} (${m.state.name} · district unresolved)`
-        : `${m.name} (${m.district?.name ?? m.state.name})`,
-  }));
+  const districtOptions =
+    districts.status === 'ready'
+      ? districts.data.items.map((d) => ({ value: d.id, label: d.name }))
+      : [];
+
+  const profileMarketFallback =
+    profile?.market?.id === marketId
+      ? {
+          id: profile.market.id,
+          name: profile.market.name,
+          state: profile.state ?? { id: stateId, name: '' },
+          district: profile.district ?? null,
+          district_status: profile.district ? 'resolved' : 'unresolved',
+          source_district_label: null,
+          verification_status: 'unverified',
+        }
+      : null;
+
+  const selectedMarket =
+    directory.items.find((m) => m.id === marketId) ??
+    (marketDetailQuery.status === 'ready' ? marketDetailQuery.data : null) ??
+    profileMarketFallback;
+
+  const marketOptions = useMemo(() => {
+    const options = directory.items.map((m) => ({
+      value: m.id,
+      label:
+        m.district_status === 'unresolved'
+          ? `${m.name} (${m.state.name} · district unresolved)`
+          : `${m.name} (${m.district?.name ?? m.state.name})`,
+    }));
+    if (marketId && selectedMarket && !options.some((o) => o.value === marketId)) {
+      options.unshift({
+        value: selectedMarket.id,
+        label:
+          selectedMarket.district?.name || selectedMarket.state?.name
+            ? `${selectedMarket.name} (${selectedMarket.district?.name ?? selectedMarket.state?.name})`
+            : selectedMarket.name,
+      });
+    }
+    return options;
+  }, [directory.items, marketId, selectedMarket]);
+
   const selectedStateName = stateOptions.find((o) => o.value === stateId)?.label ?? null;
+  const selectedDistrictName =
+    districtOptions.find((o) => o.value === districtId)?.label ??
+    (profile?.district?.id === districtId ? profile.district.name : null);
   const districtScopeLabel =
     districtStatus === 'resolved'
       ? 'District resolved only'
       : districtStatus === 'unresolved'
         ? 'District unresolved only'
         : 'All district statuses';
-  const selectedMarket = directory.items.find((m) => m.id === marketId) ?? null;
   const activeCompareMarketId =
     compareMarketId && compareMarketId !== marketId ? compareMarketId : '';
   const compareMarket = directory.items.find((m) => m.id === activeCompareMarketId) ?? null;
@@ -202,6 +302,7 @@ export function DashboardPage() {
     {
       commodityId,
       stateId,
+      districtId,
       marketId: activeCompareMarketId,
       districtStatus,
       from: win?.from ?? '',
@@ -217,10 +318,15 @@ export function DashboardPage() {
   const windowCalendarDays = win && windowValid ? spanDays(win.from, win.to) : 0;
 
   const latestDayShortcut =
-    !stateId && !marketId && !districtStatus && commodityLast ? commodityLast : null;
+    !stateId && !districtId && !marketId && !districtStatus && commodityLast ? commodityLast : null;
+  const hasSavedPrefs = Boolean(
+    profile && (profile.state || profile.district || profile.market || profile.commodities?.length),
+  );
+  const usingCustomEdits = Object.keys(filterEdits).length > 0 || dismissProfileDefaults;
   const hasActiveFilters = Boolean(
-    selectedCommodityId ||
+    filterEdits.commodityId ||
     stateId ||
+    districtId ||
     districtStatus ||
     marketSearch ||
     marketId ||
@@ -228,12 +334,8 @@ export function DashboardPage() {
     windowEdit,
   );
   const resetAllFilters = () => {
-    setSelectedCommodityId('');
-    setStateId('');
-    setDistrictStatus('');
-    setMarketSearch('');
-    setMarketId('');
-    setCompareMarketId('');
+    setDismissProfileDefaults(true);
+    setFilterEdits({});
     setWindowEdit(null);
   };
 
@@ -288,7 +390,9 @@ export function DashboardPage() {
       <InfoBanner icon="history">
         Mandi-level daily prices cover {mandiCommodities.length || 5} crops (Potato, Onion, Wheat,
         Tomato, Rice) in INR/quintal (100 kg; assumed from source documentation).{' '}
-        {stateOnlyCount > 0 ? `${formatCount(stateOnlyCount)} additional crops` : 'Other crops'}{' '}
+        {stateOnlyCommodities.length > 0
+          ? `${formatCount(stateOnlyCommodities.length)} additional crops`
+          : 'Other crops'}{' '}
         have state-level daily prices with varying units — kept separate on Explore Markets and
         Commodities.
       </InfoBanner>
@@ -300,8 +404,8 @@ export function DashboardPage() {
               Market and date filters
             </h2>
             <p className="font-label-xs text-label-xs text-on-surface-variant">
-              1. Pick a crop · 2. Narrow by state or search a mandi · 3. Adjust dates (up to 366
-              days).
+              1. Pick a crop · 2. Narrow by state, district, or search a mandi · 3. Adjust dates (up
+              to 366 days).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -323,7 +427,67 @@ export function DashboardPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 lg:grid-cols-4">
+        {auth.status === 'signed-in' ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-container-low p-space-sm font-label-xs text-label-xs text-on-surface-variant">
+            {profileQuery.status === 'loading' ? (
+              <span>Checking your saved farmer preferences…</span>
+            ) : profileQuery.status === 'error' ? (
+              <span>
+                Saved preferences could not be loaded right now; showing public all-India filters.
+              </span>
+            ) : hasSavedPrefs ? (
+              <>
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-bold text-on-surface">
+                    {useDefaults && !usingCustomEdits
+                      ? 'Saved farmer preferences applied'
+                      : 'Saved farmer preferences available'}
+                    {profile?.state || profile?.district || profile?.market
+                      ? ` · ${[profile?.state?.name, profile?.district?.name, profile?.market?.name]
+                          .filter(Boolean)
+                          .join(' · ')}`
+                      : ''}
+                  </span>
+                  {savedNonMandiCrops.length > 0 ? (
+                    <span>
+                      Your saved crop(s) ({savedNonMandiCrops.join(', ')}) have state-level daily
+                      records only on Explore Markets; Dashboard shows mandi-level{' '}
+                      {commodity?.name ?? 'crops'}.
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {usingCustomEdits ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDismissProfileDefaults(false);
+                        setFilterEdits({});
+                        setWindowEdit(null);
+                      }}
+                      className="min-h-[36px] rounded-lg bg-primary-fixed px-3 font-bold text-on-primary-fixed"
+                    >
+                      Use saved defaults
+                    </button>
+                  ) : null}
+                  <Link to="/profile" className="font-bold text-primary underline">
+                    Edit in Profile
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <span>
+                Save your home State, District, Mandi, and Crops in{' '}
+                <Link to="/profile" className="font-bold text-primary underline">
+                  Profile
+                </Link>{' '}
+                to set default filters here.
+              </span>
+            )}
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 lg:grid-cols-5">
           <RegistrySelect
             label="Commodity"
             placeholder={
@@ -333,7 +497,7 @@ export function DashboardPage() {
             options={commodityOptions}
             value={commodityId}
             onChange={(value) => {
-              setSelectedCommodityId(value);
+              setFilterEdits((prev) => ({ ...prev, commodityId: value }));
               setWindowEdit(null);
             }}
           />
@@ -344,28 +508,57 @@ export function DashboardPage() {
             options={stateOptions}
             value={stateId}
             onChange={(value) => {
-              setStateId(value);
-              setMarketId('');
-              setCompareMarketId('');
+              setFilterEdits((prev) => ({
+                ...prev,
+                stateId: value,
+                districtId: '',
+                marketId: '',
+                compareMarketId: '',
+              }));
+            }}
+          />
+          <RegistrySelect
+            label="District"
+            placeholder={
+              !stateId
+                ? 'Choose a state first'
+                : districts.status === 'ready'
+                  ? 'All districts'
+                  : districts.status === 'error'
+                    ? 'Districts unavailable'
+                    : 'Loading districts…'
+            }
+            unavailable={!stateId || districts.status !== 'ready'}
+            options={districtOptions}
+            value={districtId}
+            onChange={(value) => {
+              setFilterEdits((prev) => ({
+                ...prev,
+                districtId: value,
+                marketId: '',
+                compareMarketId: '',
+              }));
             }}
           />
           <RegistrySelect
             label="Mandi"
             placeholder={
               directory.status === 'ready'
-                ? directory.items.length === 0
+                ? marketOptions.length === 0
                   ? 'No matching mandis'
-                  : stateId
-                    ? 'All mandis in selected state'
-                    : 'All mandis'
+                  : districtId
+                    ? 'All mandis in selected district'
+                    : stateId
+                      ? 'All mandis in selected state'
+                      : 'All mandis'
                 : directory.status === 'error'
                   ? 'Markets could not be loaded'
                   : 'Loading markets…'
             }
-            unavailable={directory.status !== 'ready' || directory.items.length === 0}
+            unavailable={directory.status !== 'ready' || marketOptions.length === 0}
             options={marketOptions}
             value={marketId}
-            onChange={setMarketId}
+            onChange={(value) => setFilterEdits((prev) => ({ ...prev, marketId: value }))}
           />
           <RegistrySelect
             label="District status"
@@ -374,9 +567,12 @@ export function DashboardPage() {
             options={DISTRICT_STATUS_OPTIONS}
             value={districtStatus}
             onChange={(value) => {
-              setDistrictStatus(value);
-              setMarketId('');
-              setCompareMarketId('');
+              setFilterEdits((prev) => ({
+                ...prev,
+                districtStatus: value,
+                marketId: '',
+                compareMarketId: '',
+              }));
             }}
           />
         </div>
@@ -386,11 +582,14 @@ export function DashboardPage() {
           placeholder="Search mandi by name (e.g. Azadpur, Lasalgaon)…"
           value={marketSearch}
           onChange={(value) => {
-            setMarketSearch(value);
-            setMarketId('');
-            setCompareMarketId('');
+            setFilterEdits((prev) => ({
+              ...prev,
+              marketSearch: value,
+              marketId: '',
+              compareMarketId: '',
+            }));
           }}
-          hint="Searches matching mandis across India or within your chosen state (loads 50 at a time)."
+          hint="Searches matching mandis across India or within your chosen state and district (loads 50 at a time)."
         />
 
         {directory.status === 'error' ? (
@@ -414,13 +613,13 @@ export function DashboardPage() {
         {selectedMarket ? (
           <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-container-low p-space-sm font-label-xs text-label-xs text-on-surface-variant">
             <span className="font-bold text-on-surface">{selectedMarket.name}</span>
-            <span>· {selectedMarket.state.name} ·</span>
+            {selectedMarket.state?.name ? <span>· {selectedMarket.state.name} ·</span> : null}
             <DistrictLine
               district={selectedMarket.district}
-              district_status={selectedMarket.district_status}
+              district_status={selectedMarket.district_status ?? 'unresolved'}
               source_district_label={selectedMarket.source_district_label}
             />
-            <VerificationChip status={selectedMarket.verification_status} />
+            <VerificationChip status={selectedMarket.verification_status ?? 'unverified'} />
             {selectedMarket.district_status === 'unresolved' ? (
               <Chip icon="location_off" tone="caution">
                 District unresolved
@@ -455,12 +654,13 @@ export function DashboardPage() {
             </h2>
             <p className="font-label-xs text-label-xs text-on-surface-variant">
               Scope: {commodity?.name ?? 'No commodity'} · {selectedStateName ?? 'All states'} ·{' '}
-              {districtScopeLabel} · {selectedMarket?.name ?? 'All mandis'}
+              {selectedDistrictName ?? 'All districts'} · {districtScopeLabel} ·{' '}
+              {selectedMarket?.name ?? 'All mandis'}
             </p>
             {!marketId ? (
               <p className="font-label-xs text-label-xs text-on-surface-variant">
-                Showing an average across all matching mandis and varieties — select a State and
-                Mandi above to inspect local rates.
+                Showing an average across all matching mandis and varieties — select a State,
+                District, and Mandi above to inspect local rates.
               </p>
             ) : null}
           </div>
@@ -685,13 +885,14 @@ export function DashboardPage() {
           }
           options={compareMarketOptions}
           value={activeCompareMarketId}
-          onChange={setCompareMarketId}
+          onChange={(value) => setFilterEdits((prev) => ({ ...prev, compareMarketId: value }))}
         />
 
         {selectedStateName ? (
           <p className="font-label-xs text-label-xs text-on-surface-variant">
-            Showing mandis in {selectedStateName}. Clear the State filter above if you want to
-            compare across states.
+            Showing mandis in {selectedStateName}
+            {selectedDistrictName ? ` (${selectedDistrictName})` : ''}. Clear the State or District
+            filter above if you want to compare across a wider area.
           </p>
         ) : null}
 
@@ -765,12 +966,12 @@ export function DashboardPage() {
                         </h3>
                         {mkt ? (
                           <div className="flex flex-wrap items-center gap-1.5 font-label-xs text-label-xs text-on-surface-variant">
-                            <VerificationChip status={mkt.verification_status} />
+                            <VerificationChip status={mkt.verification_status ?? 'unverified'} />
                             <span>
-                              {mkt.state.name} ·{' '}
+                              {mkt.state?.name ? `${mkt.state.name} · ` : ''}
                               <DistrictLine
                                 district={mkt.district}
-                                district_status={mkt.district_status}
+                                district_status={mkt.district_status ?? 'unresolved'}
                                 source_district_label={mkt.source_district_label}
                               />
                             </span>

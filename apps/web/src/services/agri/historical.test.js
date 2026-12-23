@@ -41,6 +41,8 @@ describe('request construction', () => {
     const path = buildPath('mandiPrices', {
       market_id: id(1),
       commodity_id: id(2),
+      state_id: id(3),
+      district_id: id(4),
       from: '2024-01-01',
       to: '2024-03-31',
       limit: 50,
@@ -51,10 +53,27 @@ describe('request construction', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       market_id: id(1),
       commodity_id: id(2),
+      state_id: id(3),
+      district_id: id(4),
       from: '2024-01-01',
       to: '2024-03-31',
       limit: '50',
       cursor: 'abc_DEF-123',
+    });
+  });
+
+  it('allows district_id on its own as a mandiPrices entity filter', () => {
+    const path = buildPath('mandiPrices', {
+      district_id: id(31),
+      from: '2024-01-01',
+      to: '2024-01-31',
+    });
+    const url = new URL(`http://x${path}`);
+    expect(url.pathname).toBe('/api/v1/mandi-prices');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      district_id: id(31),
+      from: '2024-01-01',
+      to: '2024-01-31',
     });
   });
 
@@ -234,6 +253,7 @@ describe('mandi price summary', () => {
     const path = buildPath('mandiPriceSummary', {
       commodity_id: id(101),
       state_id: id(11),
+      district_id: id(31),
       market_id: id(201),
       district_status: 'resolved',
       from: '2024-01-01',
@@ -244,6 +264,7 @@ describe('mandi price summary', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       commodity_id: id(101),
       state_id: id(11),
+      district_id: id(31),
       market_id: id(201),
       district_status: 'resolved',
       from: '2024-01-01',
@@ -333,5 +354,59 @@ describe('mandi price summary', () => {
         forecast: { is_live_forecast: false, cutoff_date: '2025-06-11', points: [] },
       }),
     ).toThrow(/must not contain forecast/);
+  });
+
+  it('builds and validates /forecasts/eligible-markets requests and rejects live envelopes', async () => {
+    const path = buildPath('eligibleForecastMarkets', {
+      commodity_id: id(101),
+      state_id: id(11),
+      district_id: id(31),
+      q: '  agartala ',
+      limit: 25,
+      cursor: 'next_1',
+    });
+    const url = new URL(`http://x${path}`);
+    expect(url.pathname).toBe('/api/v1/forecasts/eligible-markets');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      commodity_id: id(101),
+      state_id: id(11),
+      district_id: id(31),
+      q: 'agartala',
+      limit: '25',
+      cursor: 'next_1',
+    });
+
+    expect(() => buildPath('eligibleForecastMarkets', { district_id: 'bad' })).toThrow(ApiError);
+    expect(() => buildPath('eligibleForecastMarkets', { limit: 0 })).toThrow(ApiError);
+    expect(() => buildPath('eligibleForecastMarkets', { cursor: 'bad cursor' })).toThrow(ApiError);
+
+    const valid = listBody([
+      {
+        commodity: { id: id(101), name: 'Potato' },
+        market: MARKETS[0],
+        eligibility: {
+          observed_days: 700,
+          coverage_ratio: 0.95,
+          max_gap_days: 3,
+          first_observed_date: '2023-06-06',
+          last_observed_date: '2025-06-11',
+          cutoff_date: '2025-06-11',
+        },
+        selected_model: 'persistence',
+      },
+    ]);
+    await expect(
+      historical.eligibleForecastMarkets(
+        client(async () => json(valid)),
+        { state_id: id(11) },
+      ),
+    ).resolves.toMatchObject({ data: [{ market: MARKETS[0] }] });
+
+    await expect(
+      historical.eligibleForecastMarkets(
+        client(async () => json({ ...valid, meta: { ...META, is_live: true } })),
+        {},
+      ),
+    ).rejects.toMatchObject({ kind: 'parse' });
   });
 });

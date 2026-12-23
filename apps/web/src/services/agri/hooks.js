@@ -12,6 +12,7 @@ export const OBSERVATION_PAGE_SIZE = 50;
 
 export const STATE_OBSERVATION_PAGE_SIZE = 50;
 export const LATEST_PAGE_SIZE = 50;
+export const ELIGIBLE_MARKET_PAGE_SIZE = 24;
 
 /** Dataset coverage, date ranges and geography verification counts. */
 export function useCoverage() {
@@ -88,13 +89,21 @@ export function useMarketDetail(marketId) {
 /**
  * Historical MANDI-level observations, server-side paginated. Only mandi rows: a missing mandi
  * price is never replaced by a state or national value. Disabled until the request is valid
- * (a window of at most 366 days and one of market, commodity or state).
+ * (a window of at most 366 days and one of market, commodity, state, or district).
  *
- * @param {{ marketId?: string, commodityId?: string, stateId?: string, districtStatus?: string, from?: string, to?: string }} filters
+ * @param {{ marketId?: string, commodityId?: string, stateId?: string, districtId?: string, districtStatus?: string, from?: string, to?: string }} filters
  * @param {{ enabled?: boolean, unavailableReason?: string, pageSize?: number }} [options]
  */
 export function useMandiObservations(
-  { marketId = '', commodityId = '', stateId = '', districtStatus = '', from = '', to = '' },
+  {
+    marketId = '',
+    commodityId = '',
+    stateId = '',
+    districtId = '',
+    districtStatus = '',
+    from = '',
+    to = '',
+  },
   {
     enabled = true,
     unavailableReason = 'Choose filters first.',
@@ -105,11 +114,13 @@ export function useMandiObservations(
     market_id: marketId,
     commodity_id: commodityId,
     state_id: stateId,
+    district_id: districtId,
     district_status: districtStatus,
     from,
     to,
   };
-  const ready = enabled && Boolean(from && to && (marketId || commodityId || stateId));
+  const ready =
+    enabled && Boolean(from && to && (marketId || commodityId || stateId || districtId));
   return usePagedQuery(
     JSON.stringify(['mandi-prices', params, pageSize]),
     (client, cursor, signal) =>
@@ -122,16 +133,25 @@ export function useMandiObservations(
  * Aggregated historical MANDI price summary and daily modal series for one commodity in a date
  * window of up to 366 days. Missing days remain absent (never interpolated).
  *
- * @param {{ commodityId?: string, stateId?: string, marketId?: string, districtStatus?: string, from?: string, to?: string }} filters
+ * @param {{ commodityId?: string, stateId?: string, districtId?: string, marketId?: string, districtStatus?: string, from?: string, to?: string }} filters
  * @param {{ enabled?: boolean, unavailableReason?: string }} [options]
  */
 export function useMandiSummary(
-  { commodityId = '', stateId = '', marketId = '', districtStatus = '', from = '', to = '' },
+  {
+    commodityId = '',
+    stateId = '',
+    districtId = '',
+    marketId = '',
+    districtStatus = '',
+    from = '',
+    to = '',
+  },
   { enabled = true, unavailableReason = 'Choose a commodity and date window first.' } = {},
 ) {
   const params = {
     commodity_id: commodityId,
     state_id: stateId,
+    district_id: districtId,
     market_id: marketId,
     district_status: districtStatus,
     from,
@@ -174,6 +194,31 @@ export function useMandiForecast(
       return { result: data, meta };
     },
     { enabled: ready, unavailableReason },
+  );
+}
+
+/**
+ * Markets verified against Potato continuity & backtest eligibility criteria
+ * (`GET /api/v1/forecasts/eligible-markets`).
+ *
+ * @param {{ commodityId?: string, stateId?: string, districtId?: string, q?: string }} [filters]
+ * @param {{ enabled?: boolean, pageSize?: number }} [options]
+ */
+export function useEligibleForecastMarkets(
+  { commodityId = '', stateId = '', districtId = '', q = '' } = {},
+  { enabled = true, pageSize = ELIGIBLE_MARKET_PAGE_SIZE } = {},
+) {
+  const params = {
+    commodity_id: commodityId,
+    state_id: stateId,
+    district_id: districtId,
+    q,
+  };
+  return usePagedQuery(
+    JSON.stringify(['eligible-forecast-markets', params, pageSize]),
+    (client, cursor, signal) =>
+      historical.eligibleForecastMarkets(client, { ...params, limit: pageSize, cursor }, signal),
+    { enabled, unavailableReason: 'Loading forecast-ready Potato mandis.' },
   );
 }
 

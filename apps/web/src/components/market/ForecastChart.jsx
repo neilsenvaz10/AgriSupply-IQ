@@ -35,6 +35,9 @@ export function ForecastChart({
   const anchorDate = cutoffDate ?? lastActual.observed_date;
   const endDate =
     sortedForecast.length > 0 ? sortedForecast[sortedForecast.length - 1].target_date : anchorDate;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const allTargetsPast =
+    sortedForecast.length > 0 && sortedForecast.every((p) => p.target_date < todayIso);
 
   const t0 = Date.parse(`${firstActual.observed_date}T00:00:00Z`);
   const t1 = Date.parse(`${endDate}T00:00:00Z`);
@@ -129,7 +132,9 @@ export function ForecastChart({
                   className="inline-block h-0 w-4 border-t-2 border-dashed border-[#b05600]"
                   aria-hidden="true"
                 />
-                Forecast estimate (dashed)
+                {allTargetsPast
+                  ? 'Historical-cutoff estimate (dashed)'
+                  : 'Forecast estimate (dashed)'}
               </span>
               <span className="inline-flex items-center gap-1.5 font-semibold text-on-surface">
                 <span
@@ -155,7 +160,8 @@ export function ForecastChart({
       <p className="font-label-xs text-label-xs text-on-surface-variant" aria-live="polite">
         {activeForecast ? (
           <span className="font-bold text-[#9c4c00]">
-            Estimate (+{activeForecast.horizon_days}d · {formatDate(activeForecast.target_date)}):{' '}
+            {activeForecast.target_date < todayIso ? 'Historical-cutoff estimate' : 'Estimate'} (+
+            {activeForecast.horizon_days}d · {formatDate(activeForecast.target_date)}):{' '}
             {formatRupees(activeForecast.point_price)} (80% band{' '}
             {formatRupees(activeForecast.lower_price)} – {formatRupees(activeForecast.upper_price)})
           </span>
@@ -166,8 +172,8 @@ export function ForecastChart({
           </span>
         ) : (
           <span>
-            Hover or tap any point to inspect whether a price is an observed historical record or a
-            forecast estimate.
+            Hover or tap any point to inspect whether a price is an observed historical record or a{' '}
+            {allTargetsPast ? 'historical-cutoff estimate' : 'forecast estimate'}.
           </span>
         )}
       </p>
@@ -177,7 +183,9 @@ export function ForecastChart({
         role="img"
         aria-label={
           sortedForecast.length > 0
-            ? `Historical modal prices from ${formatDate(firstActual.observed_date)} to ${formatDate(anchorDate)} followed by dashed 1-to-7 day forecast estimates up to ${formatDate(endDate)} (${unitLabel})`
+            ? allTargetsPast
+              ? `Historical modal prices from ${formatDate(firstActual.observed_date)} to ${formatDate(anchorDate)} followed by dashed historical-cutoff 1-to-7 day estimates up to ${formatDate(endDate)} (${unitLabel})`
+              : `Historical modal prices from ${formatDate(firstActual.observed_date)} to ${formatDate(anchorDate)} followed by dashed 1-to-7 day forecast estimates up to ${formatDate(endDate)} (${unitLabel})`
             : `Historical modal prices from ${formatDate(firstActual.observed_date)} to ${formatDate(anchorDate)} (${unitLabel}); no forecast plotted`
         }
       >
@@ -288,7 +296,7 @@ export function ForecastChart({
                   onMouseEnter={() => setActiveKey(key)}
                   onClick={() => setActiveKey(key)}
                 >
-                  <title>{`Forecast +${pt.horizon_days}d (${formatDate(pt.target_date)}): ${formatRupees(pt.point_price)} (${formatRupees(pt.lower_price)}–${formatRupees(pt.upper_price)})`}</title>
+                  <title>{`${pt.target_date < todayIso ? 'Historical-cutoff estimate' : 'Forecast'} +${pt.horizon_days}d (${formatDate(pt.target_date)}): ${formatRupees(pt.point_price)} (${formatRupees(pt.lower_price)}–${formatRupees(pt.upper_price)})`}</title>
                 </circle>
               </g>
             );
@@ -303,7 +311,9 @@ export function ForecastChart({
         </span>
         <span className="whitespace-nowrap sm:text-right">
           {sortedForecast.length > 0
-            ? `Horizon end: ${formatDate(endDate)}`
+            ? allTargetsPast
+              ? `Target end (past cutoff): ${formatDate(endDate)}`
+              : `Horizon end: ${formatDate(endDate)}`
             : `Latest: ${formatDate(lastActual.observed_date)}`}
         </span>
       </figcaption>

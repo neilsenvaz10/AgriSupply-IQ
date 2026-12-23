@@ -180,14 +180,17 @@ export function createMarketRouter(pool, options = {}) {
       market_id: rule.uuid(),
       commodity_id: rule.uuid(),
       state_id: rule.uuid(),
+      district_id: rule.uuid(),
       district_status: rule.oneOf(['resolved', 'unresolved']),
       from: { ...rule.date(), required: true },
       to: { ...rule.date(), required: true },
       limit: limitRule(),
       cursor: rule.cursor(),
     });
-    if (!p['market_id'] && !p['commodity_id'] && !p['state_id']) {
-      throw invalid('Give at least one of "market_id", "commodity_id" or "state_id".');
+    if (!p['market_id'] && !p['commodity_id'] && !p['state_id'] && !p['district_id']) {
+      throw invalid(
+        'Give at least one of "market_id", "commodity_id", "state_id" or "district_id".',
+      );
     }
     requireWindow(p['from'], p['to']);
     const result = await readOnly(pool, (c) => repo.listMandiPrices(c, /** @type {any} */ (p)));
@@ -206,6 +209,7 @@ export function createMarketRouter(pool, options = {}) {
     const p = parseQuery(req.query, {
       commodity_id: { ...rule.uuid(), required: true },
       state_id: rule.uuid(),
+      district_id: rule.uuid(),
       market_id: rule.uuid(),
       district_status: rule.oneOf(['resolved', 'unresolved']),
       from: { ...rule.date(), required: true },
@@ -225,6 +229,7 @@ export function createMarketRouter(pool, options = {}) {
         filters: {
           commodity_id: p['commodity_id'],
           state_id: p['state_id'] ?? null,
+          district_id: p['district_id'] ?? null,
           market_id: p['market_id'] ?? null,
           district_status: p['district_status'] ?? null,
         },

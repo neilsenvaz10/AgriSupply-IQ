@@ -746,6 +746,16 @@
             }
           },
           {
+            "name": "district_id",
+            "in": "query",
+            "required": false,
+            "description": "District of the market (mandis whose district is unresolved never match).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
             "name": "district_status",
             "in": "query",
             "required": false,
@@ -834,7 +844,7 @@
             }
           }
         },
-        "description": "At least one of market_id, commodity_id, state_id is required. Prices are assumed INR per quintal (unit_basis assumed_from_documentation). A missing mandi price is never filled from state or national data. The source has no arrivals."
+        "description": "At least one of market_id, commodity_id, state_id, district_id is required. Prices are assumed INR per quintal (unit_basis assumed_from_documentation). A missing mandi price is never filled from state or national data. The source has no arrivals."
       }
     },
     "/api/v1/state-prices": {
@@ -1467,6 +1477,16 @@
             }
           },
           {
+            "name": "district_id",
+            "in": "query",
+            "required": false,
+            "description": "Restrict summary to markets in this district (mandis whose district is unresolved never match).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
             "name": "market_id",
             "in": "query",
             "required": false,
@@ -1636,6 +1656,127 @@
           },
           "404": {
             "description": "Commodity or market UUID was not found (NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database or forecasting dependency unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/forecasts/eligible-markets": {
+      "get": {
+        "tags": ["forecasts"],
+        "summary": "List backtest-verified Potato mandis eligible for historical-cutoff forecasts",
+        "operationId": "listEligibleForecastMarkets",
+        "description": "Reads historical Potato mandi observations read-only from PostgreSQL and verifies candidate markets through the FastAPI forecasting service against existing continuity (>=365 observed days, >=60% span coverage, <=31-day max gap, INR/quintal) and rolling-origin backtesting criteria. Never loosens eligibility rules or fabricates forecasts.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "name": "commodity_id",
+            "in": "query",
+            "required": false,
+            "description": "Optional commodity UUID (defaults to Potato; valid non-Potato commodities return an empty list).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "state_id",
+            "in": "query",
+            "required": false,
+            "description": "Optional state UUID filter.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "district_id",
+            "in": "query",
+            "required": false,
+            "description": "Optional district UUID filter.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive search substring against market, district, or state name (1-80 characters).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (1-100, default 24).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 24
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque cursor from a previous response (next_cursor).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Historical snapshot discovery list (meta.is_live is false).",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EligibleForecastMarketsResponse"
+                }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "400": {
+            "description": "Invalid query parameter (INVALID_PARAMETER).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Commodity UUID was not found (NOT_FOUND).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4088,12 +4229,14 @@
             "required": [
               "commodity_id",
               "state_id",
+              "district_id",
               "market_id",
               "district_status"
             ],
             "properties": {
               "commodity_id": { "type": "string" },
               "state_id": { "type": ["string", "null"] },
+              "district_id": { "type": ["string", "null"] },
               "market_id": { "type": ["string", "null"] },
               "district_status": { "type": ["string", "null"] }
             }
@@ -4447,6 +4590,146 @@
         "properties": {
           "data": { "$ref": "#/components/schemas/MandiForecastData" },
           "meta": { "$ref": "#/components/schemas/MandiForecastMeta" }
+        }
+      },
+      "EligibleForecastMarketItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["commodity", "market", "eligibility", "selected_model"],
+        "properties": {
+          "commodity": { "$ref": "#/components/schemas/Ref" },
+          "market": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "state",
+              "district",
+              "verification_status",
+              "district_status"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+              },
+              "name": { "type": "string" },
+              "state": { "$ref": "#/components/schemas/Ref" },
+              "district": {
+                "oneOf": [{ "$ref": "#/components/schemas/Ref" }, { "type": "null" }]
+              },
+              "verification_status": {
+                "type": "string",
+                "enum": ["unverified", "verified"]
+              },
+              "district_status": {
+                "type": "string",
+                "enum": ["resolved", "unresolved"]
+              }
+            }
+          },
+          "eligibility": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "observed_days",
+              "coverage_ratio",
+              "max_gap_days",
+              "first_observed_date",
+              "last_observed_date",
+              "cutoff_date"
+            ],
+            "properties": {
+              "observed_days": { "type": "integer", "minimum": 365 },
+              "coverage_ratio": { "type": "number" },
+              "max_gap_days": { "type": "integer", "minimum": 0 },
+              "first_observed_date": {
+                "type": ["string", "null"],
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "last_observed_date": {
+                "type": ["string", "null"],
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              "cutoff_date": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              }
+            }
+          },
+          "selected_model": {
+            "type": "string",
+            "enum": ["persistence", "rolling_7d_median"]
+          }
+        }
+      },
+      "EligibleForecastMarketsMeta": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "data_status",
+          "is_live",
+          "notice",
+          "granularity",
+          "endpoint",
+          "supported_commodities",
+          "candidate_states",
+          "filters"
+        ],
+        "properties": {
+          "data_status": { "type": "string", "enum": ["historical_snapshot"] },
+          "is_live": { "type": "boolean", "enum": [false] },
+          "notice": { "type": "string" },
+          "granularity": { "type": "string", "enum": ["mandi_daily"] },
+          "endpoint": { "type": "string", "enum": ["eligible_forecast_markets"] },
+          "unit_note": { "type": "string" },
+          "geography_reference": { "type": "object" },
+          "market_verification": { "type": "string" },
+          "supported_commodities": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "candidate_states": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "name", "candidate_count"],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                },
+                "name": { "type": "string" },
+                "candidate_count": { "type": "integer", "minimum": 1 }
+              }
+            }
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["commodity_id", "state_id", "district_id", "q"],
+            "properties": {
+              "commodity_id": { "type": ["string", "null"] },
+              "state_id": { "type": ["string", "null"] },
+              "district_id": { "type": ["string", "null"] },
+              "q": { "type": ["string", "null"] }
+            }
+          }
+        }
+      },
+      "EligibleForecastMarketsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "pagination", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/EligibleForecastMarketItem" }
+          },
+          "pagination": { "$ref": "#/components/schemas/Pagination" },
+          "meta": { "$ref": "#/components/schemas/EligibleForecastMarketsMeta" }
         }
       },
       "FarmerProfile": {

@@ -45,7 +45,7 @@ describe('Application shell', () => {
     );
   });
 
-  it('keeps the mobile bottom bar to the five Stitch tabs, with Allocate as the centre action', async () => {
+  it('keeps the mobile bottom bar to the five core farmer tabs, with Forecast as the centre action and previews in the menu', async () => {
     renderApp('/dashboard');
     await screen.findByRole('main');
     const mobile = screen.getByRole('navigation', { name: 'Main (mobile)' });
@@ -53,17 +53,23 @@ describe('Application shell', () => {
     expect(links.map((l) => l.getAttribute('href'))).toEqual([
       '/dashboard',
       '/markets',
-      '/allocate',
-      '/assistant',
+      '/forecast',
+      '/commodities',
       '/profile',
     ]);
     expect(links.map((l) => l.lastElementChild?.textContent)).toEqual([
       'Dashboard',
       'Mandis',
-      'Allocate',
-      'AI Copilot',
+      'Forecast',
+      'Commodities',
       'Profile',
     ]);
+
+    const rail = screen.getByRole('navigation', { name: 'Main' });
+    expect(within(rail).getByRole('link', { name: /harvest allocation/i })).toHaveTextContent(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: /ai copilot/i })).toHaveTextContent(/Preview/);
   });
 
   it('opens the mobile menu as an accessible dialog with every page, and closes it on Escape', async () => {

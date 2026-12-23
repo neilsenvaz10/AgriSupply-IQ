@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { createFakeAuth, SIGNED_IN } from '../test/fakeAuth';
 import { renderApp } from '../test/renderApp';
 import {
   COVERAGE,
@@ -259,7 +260,53 @@ function baseHandlers(extra = {}) {
     '/api/v1/coverage': () => ({ body: { data: forecastCoverage, meta: META } }),
     '/api/v1/commodities': () => ({ body: listBody(FORECAST_COMMODITIES, { limit: 500 }) }),
     '/api/v1/states': () => ({ body: listBody(STATES, { limit: 100 }) }),
+    '/api/v1/districts': () => ({
+      body: listBody([
+        {
+          id: id(31),
+          name: 'SYNTHETIC DISTRICT',
+          lgd_code: '1',
+          state: { id: STATES[0].id, name: STATES[0].name },
+          reference_status: 'provisional-historical',
+        },
+      ]),
+    }),
     '/api/v1/markets': () => ({ body: listBody(MARKETS, { limit: 50 }) }),
+    '/api/v1/forecasts/eligible-markets': () => ({
+      body: listBody(
+        [
+          {
+            commodity: { id: POTATO_ID, name: 'Potato' },
+            market: {
+              id: MARKETS[0].id,
+              name: MARKETS[0].name,
+              state: { id: STATES[0].id, name: STATES[0].name },
+              district: { id: id(31), name: 'SYNTHETIC DISTRICT' },
+              verification_status: 'unverified',
+              district_status: 'resolved',
+            },
+            eligibility: {
+              observed_days: 735,
+              coverage_ratio: 0.9973,
+              max_gap_days: 2,
+              first_observed_date: '2023-06-06',
+              last_observed_date: '2025-06-11',
+              cutoff_date: '2025-06-11',
+            },
+            selected_model: 'persistence',
+          },
+        ],
+        {
+          limit: 24,
+          meta: {
+            ...META,
+            granularity: 'mandi_daily',
+            endpoint: 'eligible_forecast_markets',
+            candidate_states: [{ id: STATES[0].id, name: STATES[0].name }],
+          },
+        },
+      ),
+    }),
     ...extra,
   };
 }
@@ -408,6 +455,149 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     });
 
     await waitFor(() => expect(marketQueries).toContain(STATES[0].id));
+    expect(screen.getByLabelText('Market')).toHaveValue('');
+    expect(await screen.findByText(/No mandi selected yet/i)).toBeVisible();
+  });
+
+  it('distinguishes continuous archive end (11 Jun 2025) from isolated OGD daily batch (22 Dec 2026) and labels past target dates explicitly', async () => {
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/coverage': () => ({
+          body: {
+            data: {
+              ...COVERAGE,
+              freshness: {
+                tier: 'fresh_api_updates',
+                is_live: false,
+                has_verified_api_updates: true,
+                has_fresh_updates: true,
+                stale_after_days: 7,
+                historical_last_date: '2025-06-11',
+                api_last_date: '2026-12-22',
+                api_age_days: 0,
+                last_api_import_at: '2026-12-22T11:40:52.230Z',
+              },
+              granularities: {
+                ...COVERAGE.granularities,
+                mandi_daily: {
+                  ...COVERAGE.granularities.mandi_daily,
+                  first_date: '2023-06-06',
+                  last_date: '2026-12-22',
+                },
+              },
+            },
+            meta: META,
+          },
+        }),
+        '/api/v1/forecasts/mandi': () => ({ body: makeAvailableForecast() }),
+      }),
+    );
+
+    renderApp(`/forecast?commodity_id=${POTATO_ID}&market_id=${MARKETS[0].id}`, { fetchImpl });
+    expect(
+      await screen.findByRole('heading', { name: /Estimated 7-day modal price/i }),
+    ).toBeVisible();
+    const main = screen.getByRole('main').textContent ?? '';
+    expect(main).toContain('Archive ends 11 Jun 2025');
+    expect(main).toContain('Isolated OGD batch: 22 Dec 2026');
+    expect(main).toContain('Historical-cutoff estimate (+7d · 18 Jun 2025)');
+    expect(main).toContain(
+      'Past target date from historical cutoff — not a future or live prediction',
+    );
+    expect(main).toContain('Last continuous historical series: 6 Jun 2023 – 11 Jun 2025');
+  });
+
+  it('explains excessive_gap clearly for eligible crop with broken continuity and still lets farmers select a forecast-ready Potato mandi', async () => {
+    const requestedUrls = [];
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/mandi': (url) => {
+          requestedUrls.push(url.toString());
+          if (url.searchParams.get('market_id') === MARKETS[1].id) {
+            return {
+              body: {
+                ...makeUnavailableForecast(),
+                data: {
+                  ...makeUnavailableForecast().data,
+                  reason: 'excessive_gap: maximum gap is 559 days (> 31 days allowed).',
+                  commodity: { id: POTATO_ID, name: 'Potato' },
+                  eligibility: {
+                    ...makeUnavailableForecast().data.eligibility,
+                    supported_commodity: true,
+                    observed_days: 380,
+                    max_gap_days: 559,
+                    max_gap_days_allowed: 31,
+                  },
+                },
+              },
+            };
+          }
+          return { body: makeAvailableForecast() };
+        },
+      }),
+    );
+
+    renderApp(`/forecast?commodity_id=${POTATO_ID}&market_id=${MARKETS[1].id}`, { fetchImpl });
+    expect(
+      await screen.findByRole('heading', {
+        name: /Forecast unavailable for Potato · Synthetic Mandi B/i,
+      }),
+    ).toBeVisible();
+    expect(screen.getByRole('main').textContent).toMatch(
+      /reporting gap of 559 days.*31-day maximum/i,
+    );
+
+    const readyCard = screen
+      .getByRole('heading', {
+        name: /Forecast-ready Potato mandis/i,
+      })
+      .closest('section');
+    const selectReadyBtn = await within(/** @type {HTMLElement} */ (readyCard)).findByRole(
+      'button',
+      { name: /Synthetic Mandi A/i },
+    );
+    fireEvent.click(selectReadyBtn);
+
+    expect(
+      await screen.findByRole('heading', { name: /Estimated 7-day modal price/i }),
+    ).toBeVisible();
+    expect(requestedUrls.at(-1)).toContain(`market_id=${MARKETS[0].id}`);
+  });
+
+  it('applies signed-in saved location defaults on /forecast and supports District filtering', async () => {
+    const { service, emit } = createFakeAuth({ user: SIGNED_IN });
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/me': () => ({
+          body: {
+            data: {
+              state: { id: STATES[0].id, name: STATES[0].name },
+              district: { id: id(31), name: 'SYNTHETIC DISTRICT' },
+              market: { id: MARKETS[0].id, name: MARKETS[0].name },
+              commodities: [{ id: POTATO_ID, name: 'Potato' }],
+              updated_at: '2026-12-23T10:00:00.000Z',
+            },
+            meta: { notice: 'Your saved preferences.' },
+          },
+        }),
+        '/api/v1/forecasts/mandi': () => ({ body: makeAvailableForecast() }),
+      }),
+    );
+
+    renderApp('/forecast', { fetchImpl, auth: service });
+    expect(await screen.findByText(/Saved farmer preferences applied/i)).toBeVisible();
+    expect(
+      await screen.findByRole('heading', { name: /Estimated 7-day modal price/i }),
+    ).toBeVisible();
+    expect(screen.getByLabelText('State (optional filter)')).toHaveValue(STATES[0].id);
+    await waitFor(() =>
+      expect(screen.getByLabelText('District (optional filter)')).toHaveValue(id(31)),
+    );
+    expect(screen.getByLabelText('Market')).toHaveValue(MARKETS[0].id);
+
+    // Signing out clears saved defaults immediately.
+    emit(null);
+    await waitFor(() => expect(screen.getByLabelText('State (optional filter)')).toHaveValue(''));
     expect(screen.getByLabelText('Market')).toHaveValue('');
     expect(await screen.findByText(/No mandi selected yet/i)).toBeVisible();
   });

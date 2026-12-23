@@ -47,8 +47,9 @@ const COPILOT = unavailable(
 export {
   useCommodityCatalogue,
   useCoverage,
-  useLatestMandiObservations,
   useDistricts,
+  useEligibleForecastMarkets,
+  useLatestMandiObservations,
   useMandiForecast,
   useMandiObservations,
   useMandiSummary,
@@ -59,6 +60,7 @@ export {
   useUnresolvedGeography,
   useStates,
 } from './hooks';
+export { useOptionalProfile, useProfile } from './useProfile';
 export const useMandiComparison = () => COMPARISON;
 export const useHarvestAllocation = () => ALLOCATION;
 export const useScenarioResult = () => SCENARIO;

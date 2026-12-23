@@ -109,6 +109,8 @@ def evaluate_and_forecast(
         roll_errors: list[tuple[float, float]] = []
         pers_realized: list[tuple[dt.date, float]] = []
         roll_realized: list[tuple[dt.date, float]] = []
+        pers_realized_ptr = 0
+        roll_realized_ptr = 0
         pers_cov = 0
         roll_cov = 0
         pers_widths: list[float] = []
@@ -123,8 +125,14 @@ def evaluate_and_forecast(
             p_pers = predict_persistence(daily_prices, origin)
             p_roll = predict_rolling_7d_median(daily_prices, origin)
 
-            # Only residuals whose target_date has arrived by `origin` may calibrate intervals.
-            avail_pers = [err for td, err in pers_realized if td <= origin][-CALIBRATION_WINDOW:]
+            # target_date = origin + h grows with origin, so advancing pointers stays causal.
+            while (
+                pers_realized_ptr < len(pers_realized)
+                and pers_realized[pers_realized_ptr][0] <= origin
+            ):
+                pers_realized_ptr += 1
+            pers_start = max(0, pers_realized_ptr - CALIBRATION_WINDOW)
+            avail_pers = [err for _, err in pers_realized[pers_start:pers_realized_ptr]]
             if len(avail_pers) >= MIN_CALIBRATION_RESIDUALS:
                 radius = _conformal_radius(avail_pers)
                 lo, hi = _interval_bounds(p_pers, radius)
@@ -132,7 +140,13 @@ def evaluate_and_forecast(
                 if lo <= actual <= hi:
                     pers_cov += 1
 
-            avail_roll = [err for td, err in roll_realized if td <= origin][-CALIBRATION_WINDOW:]
+            while (
+                roll_realized_ptr < len(roll_realized)
+                and roll_realized[roll_realized_ptr][0] <= origin
+            ):
+                roll_realized_ptr += 1
+            roll_start = max(0, roll_realized_ptr - CALIBRATION_WINDOW)
+            avail_roll = [err for _, err in roll_realized[roll_start:roll_realized_ptr]]
             if len(avail_roll) >= MIN_CALIBRATION_RESIDUALS:
                 radius = _conformal_radius(avail_roll)
                 lo, hi = _interval_bounds(p_roll, radius)

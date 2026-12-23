@@ -116,8 +116,8 @@ describe('public pages need no sign-in and carry no credential', () => {
     },
   );
 
-  it.each(['/dashboard', '/markets', '/commodities', '/forecast'])(
-    '%s sends no credential even while a farmer is signed in',
+  it.each(['/markets', '/commodities'])(
+    '%s sends no /api/v1/me request and no Authorization header even while a farmer is signed in',
     async (path) => {
       const { service } = createFakeAuth({ user: SIGNED_IN });
       const fetchImpl = apiWith(() => ({ body: profileBody(EMPTY_PROFILE) }));
@@ -127,6 +127,23 @@ describe('public pages need no sign-in and carry no credential', () => {
       expect(meCalls(fetchImpl)).toHaveLength(0);
       expect(service.getIdToken).not.toHaveBeenCalled();
       for (const [, init] of fetchImpl.mock.calls) expect(authorizationOf(init)).toBeUndefined();
+    },
+  );
+
+  it.each(['/dashboard', '/forecast'])(
+    '%s reads only /api/v1/me with the token for defaults and never attaches Authorization to public market endpoints',
+    async (path) => {
+      const { service } = createFakeAuth({ user: SIGNED_IN });
+      const fetchImpl = apiWith(() => ({ body: profileBody(EMPTY_PROFILE) }));
+      renderApp(path, { fetchImpl, auth: service });
+      await screen.findByRole('main');
+      await waitFor(() => expect(meCalls(fetchImpl)).toHaveLength(1));
+      expect(authorizationOf(meCalls(fetchImpl)[0][1])).toBe('Bearer token-initial');
+      const publicCalls = fetchImpl.mock.calls.filter(
+        ([url]) => new URL(String(url)).pathname !== '/api/v1/me',
+      );
+      expect(publicCalls.length).toBeGreaterThan(0);
+      for (const [, init] of publicCalls) expect(authorizationOf(init)).toBeUndefined();
     },
   );
 });

@@ -435,7 +435,7 @@ function provenance(r) {
  * national data.
  *
  * @param {Client} c
- * @param {{ market_id: string | null, commodity_id: string | null, state_id: string | null, district_status?: string | null, from: string, to: string, limit: number, cursor: string[] | null }} p
+ * @param {{ market_id: string | null, commodity_id: string | null, state_id: string | null, district_id?: string | null, district_status?: string | null, from: string, to: string, limit: number, cursor: string[] | null }} p
  */
 export async function listMandiPrices(c, p) {
   const w = where();
@@ -444,6 +444,7 @@ export async function listMandiPrices(c, p) {
   if (p.market_id) w.add('o.market_id = ?', p.market_id);
   if (p.commodity_id) w.add('o.commodity_id = ?', p.commodity_id);
   if (p.state_id) w.add('m.state_id = ?', p.state_id);
+  if (p.district_id) w.add('m.district_id = ?', p.district_id);
   if (p.district_status === 'resolved') w.raw('m.district_id IS NOT NULL');
   else if (p.district_status === 'unresolved') w.raw('m.district_id IS NULL');
   if (p.cursor) {
@@ -481,7 +482,7 @@ export async function listMandiPrices(c, p) {
  * if matching rows span multiple currencies, units, or unit bases.
  *
  * @param {Client} c
- * @param {{ commodity_id: string, state_id: string | null, market_id: string | null, district_status: string | null, from: string, to: string }} p
+ * @param {{ commodity_id: string, state_id: string | null, district_id?: string | null, market_id: string | null, district_status: string | null, from: string, to: string }} p
  */
 export async function getMandiPricesSummary(c, p) {
   const w = where();
@@ -489,6 +490,7 @@ export async function getMandiPricesSummary(c, p) {
   w.add('o.observed_date >= ?::date', p.from);
   w.add('o.observed_date <= ?::date', p.to);
   if (p.state_id) w.add('m.state_id = ?', p.state_id);
+  if (p.district_id) w.add('m.district_id = ?', p.district_id);
   if (p.market_id) w.add('o.market_id = ?', p.market_id);
   if (p.district_status === 'resolved') w.raw('m.district_id IS NOT NULL');
   else if (p.district_status === 'unresolved') w.raw('m.district_id IS NULL');

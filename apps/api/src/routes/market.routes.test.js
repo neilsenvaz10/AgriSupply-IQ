@@ -917,7 +917,7 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
     });
   }
 
-  it('adds district_status IS NOT NULL / IS NULL SQL predicates on GET /api/v1/mandi-prices', async () => {
+  it('adds district_status and district_id SQL predicates on GET /api/v1/mandi-prices', async () => {
     const resolved = fakePool();
     const res1 = await request(appWith(resolved.pool)).get(
       `/api/v1/mandi-prices?commodity_id=${C}&from=2024-01-01&to=2024-01-31&district_status=resolved`,
@@ -933,12 +933,34 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
     expect(res2.status).toBe(200);
     const q2 = unresolved.statements.find((s) => s.text.includes('FROM mandi_observations o'));
     expect(q2?.text).toContain('m.district_id IS NULL');
+
+    const byDistrict = fakePool();
+    const res3 = await request(appWith(byDistrict.pool)).get(
+      `/api/v1/mandi-prices?district_id=${ID(2)}&from=2024-01-01&to=2024-01-31`,
+    );
+    expect(res3.status).toBe(200);
+    const q3 = byDistrict.statements.find((s) => s.text.includes('FROM mandi_observations o'));
+    expect(q3?.text).toContain('m.district_id = $3');
+    expect(q3?.values).toEqual(['2024-01-01', '2024-01-31', ID(2), 101]);
   });
 
-  it('validates the OpenAPI schema for /mandi-prices/summary and binds filters as parameters', async () => {
+  it('rejects invalid district_id UUIDs with 400 INVALID_PARAMETER on mandi endpoints', async () => {
+    const { pool, client } = fakePool();
+    for (const url of [
+      '/api/v1/mandi-prices?district_id=not-a-uuid&from=2024-01-01&to=2024-01-31',
+      `/api/v1/mandi-prices/summary?commodity_id=${C}&district_id=not-a-uuid&from=2024-01-01&to=2024-01-31`,
+    ]) {
+      const res = await request(appWith(pool)).get(url);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_PARAMETER');
+    }
+    expect(client.query).not.toHaveBeenCalled();
+  });
+
+  it('validates the OpenAPI schema for /mandi-prices/summary and binds filters including district_id as parameters', async () => {
     const { pool, statements } = summaryPool();
     const res = await request(appWith(pool)).get(
-      `${summaryUrl}&state_id=${ID(1)}&market_id=${ID(4)}&district_status=resolved`,
+      `${summaryUrl}&state_id=${ID(1)}&district_id=${ID(2)}&market_id=${ID(4)}&district_status=resolved`,
     );
     expect(res.status).toBe(200);
     expect(
@@ -951,6 +973,13 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
     ).toEqual([]);
     expect(res.body.meta.is_live).toBe(false);
     expect(res.body.meta.granularity).toBe('mandi_daily');
+    expect(res.body.meta.filters).toEqual({
+      commodity_id: C,
+      state_id: ID(1),
+      district_id: ID(2),
+      market_id: ID(4),
+      district_status: 'resolved',
+    });
     expect(res.body.data.summary).toMatchObject({
       observation_count: 3,
       market_count: 2,
@@ -969,7 +998,8 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
     expect(res.body.data.series.map((p) => p.observed_date)).toEqual(['2024-01-02', '2024-01-05']);
 
     const seriesQuery = statements.find((s) => s.text.includes('GROUP BY o.observed_date'));
-    expect(seriesQuery?.values).toEqual([C, '2024-01-01', '2024-01-31', ID(1), ID(4)]);
+    expect(seriesQuery?.values).toEqual([C, '2024-01-01', '2024-01-31', ID(1), ID(2), ID(4)]);
+    expect(seriesQuery?.text).toContain('m.district_id = $5');
     expect(seriesQuery?.text).toContain('m.district_id IS NOT NULL');
     expect(seriesQuery?.text).not.toContain(C);
   });

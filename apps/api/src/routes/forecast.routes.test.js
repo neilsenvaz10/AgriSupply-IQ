@@ -480,3 +480,261 @@ describe('GET /api/v1/forecasts/mandi', () => {
     }
   });
 });
+
+function eligibleResponseSchema(status) {
+  return document.paths['/api/v1/forecasts/eligible-markets'].get.responses[status].content[
+    'application/json'
+  ].schema;
+}
+
+describe('GET /api/v1/forecasts/eligible-markets', () => {
+  const STATE_WB = '00000000-0000-4000-8000-000000000201';
+  const STATE_KA = '00000000-0000-4000-8000-000000000202';
+  const DIST_HOOGHLY = '00000000-0000-4000-8000-000000000301';
+  const DIST_SHIMOGA = '00000000-0000-4000-8000-000000000302';
+  const MKT_KALIPUR = MARKET_ID;
+  const MKT_SHIMOGA = '00000000-0000-4000-8000-000000000102';
+  const MKT_TARAKESWAR = '00000000-0000-4000-8000-000000000103';
+
+  const CANDIDATE_ROWS = [
+    {
+      market_id: MKT_SHIMOGA,
+      market_name: 'Shimoga',
+      verification_status: 'unverified',
+      district_status: 'resolved',
+      state_id: STATE_KA,
+      state_name: 'KARNATAKA',
+      district_id: DIST_SHIMOGA,
+      district_name: 'SHIMOGA',
+      observed_days: 455,
+      span_days: 736,
+      first_observed_date: '2023-06-06',
+      last_observed_date: '2025-06-11',
+      max_gap_days: 17,
+      coverage_ratio: 0.618,
+    },
+    {
+      market_id: MKT_KALIPUR,
+      market_name: 'Kalipur',
+      verification_status: 'unverified',
+      district_status: 'resolved',
+      state_id: STATE_WB,
+      state_name: 'WEST BENGAL',
+      district_id: DIST_HOOGHLY,
+      district_name: 'HOOGHLY',
+      observed_days: 735,
+      span_days: 737,
+      first_observed_date: '2023-06-06',
+      last_observed_date: '2025-06-11',
+      max_gap_days: 2,
+      coverage_ratio: 0.9973,
+    },
+    {
+      market_id: MKT_TARAKESWAR,
+      market_name: 'Tarakeswar',
+      verification_status: 'unverified',
+      district_status: 'resolved',
+      state_id: STATE_WB,
+      state_name: 'WEST BENGAL',
+      district_id: DIST_HOOGHLY,
+      district_name: 'HOOGHLY',
+      observed_days: 700,
+      span_days: 737,
+      first_observed_date: '2023-06-06',
+      last_observed_date: '2025-06-11',
+      max_gap_days: 3,
+      coverage_ratio: 0.9498,
+    },
+  ];
+
+  function makeCandidatesPool({
+    commodity = { id: COMMODITY_ID, name: 'Potato' },
+    candidates = CANDIDATE_ROWS,
+  } = {}) {
+    /** @type {{ sql: string, values: unknown[] }[]} */
+    const queries = [];
+    const client = {
+      query: vi.fn(async (sql, values = []) => {
+        queries.push({ sql, values });
+        if (sql === 'BEGIN READ ONLY' || sql === 'ROLLBACK') return { rows: [] };
+        if (sql.includes('FROM commodities')) return { rows: commodity ? [commodity] : [] };
+        if (sql.includes('WITH per_day AS')) return { rows: candidates };
+        if (sql.includes('FROM mandi_observations o')) {
+          return {
+            rows: [
+              {
+                observed_date: '2025-06-11',
+                modal_price: '1260.0000',
+                min_price: '1220.0000',
+                max_price: '1300.0000',
+                price_currency: 'INR',
+                price_unit: 'quintal',
+                unit_basis: 'assumed_from_documentation',
+                variety_label: 'Jyoti',
+                grade: 'FAQ',
+                quality_status: 'accepted',
+                quality_flags: [],
+              },
+            ],
+          };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    return {
+      queries,
+      pool: /** @type {any} */ ({
+        connect: vi.fn(async () => client),
+        end: vi.fn(),
+        on: vi.fn(),
+      }),
+    };
+  }
+
+  it('verifies candidates through intelligence service, excludes ineligible markets, and validates OpenAPI', async () => {
+    const fake = makeCandidatesPool();
+    const mlCalls = [];
+    const fetchImpl = vi.fn(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      mlCalls.push(body.market.id);
+      if (body.market.id === MKT_SHIMOGA) {
+        const unavail = makeUnavailableMlResponse();
+        unavail.commodity = { id: COMMODITY_ID, name: 'Potato' };
+        unavail.market = body.market;
+        return new Response(JSON.stringify(unavail), { status: 200 });
+      }
+      const avail = makeAvailableMlResponse();
+      avail.market = body.market;
+      return new Response(JSON.stringify(avail), { status: 200 });
+    });
+
+    const app = createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+      pool: fake.pool,
+      fetchImpl: /** @type {any} */ (fetchImpl),
+    });
+
+    const res = await request(app).get('/api/v1/forecasts/eligible-markets');
+    expect(res.status).toBe(200);
+    expect(validate(eligibleResponseSchema('200'), res.body)).toEqual([]);
+    expect(res.body.meta.is_live).toBe(false);
+    expect(res.body.data.map((item) => item.market.name)).toEqual(['Kalipur', 'Tarakeswar']);
+    expect(mlCalls).toEqual([MKT_SHIMOGA, MKT_KALIPUR, MKT_TARAKESWAR]);
+    expect(fake.queries[0].sql).toBe('BEGIN READ ONLY');
+    expect(fake.queries.every((q) => !/\b(INSERT|UPDATE|DELETE)\b/i.test(q.sql))).toBe(true);
+
+    // Repeat call hits memoized verification cache without re-invoking Python.
+    const cached = await request(app).get('/api/v1/forecasts/eligible-markets');
+    expect(cached.status).toBe(200);
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it('supports keyset cursor pagination and state/district/search filtering', async () => {
+    const fake = makeCandidatesPool();
+    const fetchImpl = vi.fn(async (_url, init) => {
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      if (body.market.id === MKT_SHIMOGA) {
+        const unavail = makeUnavailableMlResponse();
+        unavail.commodity = { id: COMMODITY_ID, name: 'Potato' };
+        unavail.market = body.market;
+        return new Response(JSON.stringify(unavail), { status: 200 });
+      }
+      const avail = makeAvailableMlResponse();
+      avail.market = body.market;
+      return new Response(JSON.stringify(avail), { status: 200 });
+    });
+
+    const app = createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+      pool: fake.pool,
+      fetchImpl: /** @type {any} */ (fetchImpl),
+    });
+
+    const p1 = await request(app).get(
+      `/api/v1/forecasts/eligible-markets?state_id=${STATE_WB}&district_id=${DIST_HOOGHLY}&limit=1`,
+    );
+    expect(p1.status).toBe(200);
+    expect(p1.body.data).toHaveLength(1);
+    expect(p1.body.data[0].market.name).toBe('Kalipur');
+    expect(p1.body.pagination.has_more).toBe(true);
+    expect(p1.body.pagination.next_cursor).toBeTruthy();
+
+    const p2 = await request(app).get(
+      `/api/v1/forecasts/eligible-markets?state_id=${STATE_WB}&district_id=${DIST_HOOGHLY}&limit=1&cursor=${p1.body.pagination.next_cursor}`,
+    );
+    expect(p2.status).toBe(200);
+    expect(p2.body.data).toHaveLength(1);
+    expect(p2.body.data[0].market.name).toBe('Tarakeswar');
+    expect(p2.body.pagination.has_more).toBe(false);
+
+    const search = await request(app).get('/api/v1/forecasts/eligible-markets?q=tarak');
+    expect(search.status).toBe(200);
+    expect(search.body.data.map((item) => item.market.name)).toEqual(['Tarakeswar']);
+  });
+
+  it('returns an empty list for valid non-Potato commodities and 404 for unknown commodity UUID', async () => {
+    const nonPotato = makeCandidatesPool({ commodity: { id: ONION_ID, name: 'Onion' } });
+    const fetchImpl = vi.fn();
+    const res1 = await request(
+      createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+        pool: nonPotato.pool,
+        fetchImpl: /** @type {any} */ (fetchImpl),
+      }),
+    ).get(`/api/v1/forecasts/eligible-markets?commodity_id=${ONION_ID}`);
+    expect(res1.status).toBe(200);
+    expect(validate(eligibleResponseSchema('200'), res1.body)).toEqual([]);
+    expect(res1.body.data).toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const missing = makeCandidatesPool({ commodity: /** @type {any} */ (null) });
+    const res2 = await request(
+      createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+        pool: missing.pool,
+      }),
+    ).get(`/api/v1/forecasts/eligible-markets?commodity_id=${ONION_ID}`);
+    expect(res2.status).toBe(404);
+    expect(res2.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it.each([
+    ['bad commodity_id', 'commodity_id=potato'],
+    ['bad state_id', 'state_id=wb'],
+    ['bad district_id', 'district_id=hooghly'],
+    ['limit above 100', 'limit=101'],
+    ['limit zero', 'limit=0'],
+    ['short cursor', `cursor=${Buffer.from('["a"]').toString('base64url')}`],
+    ['unknown param', 'foo=bar'],
+  ])('rejects invalid query (%s) with 400 INVALID_PARAMETER', async (_label, query) => {
+    const fake = makeCandidatesPool();
+    const app = createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+      pool: fake.pool,
+    });
+    const res = await request(app).get(`/api/v1/forecasts/eligible-markets?${query}`);
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_PARAMETER');
+    expect(validate({ $ref: '#/components/schemas/ErrorResponse' }, res.body)).toEqual([]);
+  });
+
+  it('rejects non-GET and returns 503 safely when ML_SERVICE_URL is unconfigured or fails', async () => {
+    const appNoMl = createApp(testConfig({ mlServiceUrl: null }), {
+      pool: makeCandidatesPool().pool,
+    });
+    const postRes = await request(appNoMl).post('/api/v1/forecasts/eligible-markets').send({});
+    expect(postRes.status).toBe(405);
+
+    const noMlRes = await request(appNoMl).get('/api/v1/forecasts/eligible-markets');
+    expect(noMlRes.status).toBe(503);
+    expect(noMlRes.body.error.code).toBe('DEPENDENCY_UNREACHABLE');
+
+    const secretUrl = 'http://internal-ml.secret:8000';
+    const appFail = createApp(testConfig({ mlServiceUrl: secretUrl }), {
+      pool: makeCandidatesPool().pool,
+      fetchImpl: /** @type {any} */ (
+        vi.fn(async () => Promise.reject(new Error(`ECONNREFUSED ${secretUrl}`)))
+      ),
+    });
+    const failRes = await request(appFail).get('/api/v1/forecasts/eligible-markets');
+    expect(failRes.status).toBe(503);
+    expect(failRes.body.error.code).toBe('DEPENDENCY_UNREACHABLE');
+    expect(failRes.text).not.toContain('internal-ml.secret');
+  });
+});

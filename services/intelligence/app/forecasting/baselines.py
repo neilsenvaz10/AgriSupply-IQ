@@ -18,8 +18,11 @@ def predict_persistence(daily_prices: dict[dt.date, float], cutoff_date: dt.date
 
 def predict_rolling_7d_median(daily_prices: dict[dt.date, float], cutoff_date: dt.date) -> float:
     """Return the median of actual prices observed in ``[cutoff_date - 6 days, cutoff_date]``."""
-    window_start = cutoff_date - dt.timedelta(days=6)
-    window_values = [price for d, price in daily_prices.items() if window_start <= d <= cutoff_date]
+    window_values: list[float] = []
+    for offset in range(7):
+        val = daily_prices.get(cutoff_date - dt.timedelta(days=offset))
+        if val is not None:
+            window_values.append(val)
     if not window_values:
         return predict_persistence(daily_prices, cutoff_date)
     return round(statistics.median(window_values), 2)
