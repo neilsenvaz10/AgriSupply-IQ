@@ -39,6 +39,26 @@ def _incoming_request_id(request: Request) -> str:
     return str(uuid.uuid4())
 
 
+def _body_too_large_header(request: Request, max_body_bytes: int) -> bool:
+    declared = request.headers.get("content-length")
+    return declared is not None and declared.isdigit() and int(declared) > max_body_bytes
+
+
+async def _exceeds_streaming_limit(request: Request, max_body_bytes: int) -> bool:
+    """Inspect undeclared/chunked bodies incrementally without loading unbounded payloads."""
+    if request.method not in {"POST", "PUT", "PATCH"}:
+        return False
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_body_bytes:
+            return True
+        chunks.append(chunk)
+    request._body = b"".join(chunks)  # cache bounded body for FastAPI Pydantic parsing
+    return False
+
+
 def install_request_guard(app: FastAPI, settings: Settings) -> None:
     @app.middleware("http")
     async def request_guard(request: Request, call_next: CallNext) -> Response:
@@ -48,11 +68,8 @@ def install_request_guard(app: FastAPI, settings: Settings) -> None:
         response: Response
 
         try:
-            declared = request.headers.get("content-length")
-            if (
-                declared is not None
-                and declared.isdigit()
-                and int(declared) > settings.max_body_bytes
+            if _body_too_large_header(request, settings.max_body_bytes) or (
+                await _exceeds_streaming_limit(request, settings.max_body_bytes)
             ):
                 response = error_response(413, "PAYLOAD_TOO_LARGE")
             else:

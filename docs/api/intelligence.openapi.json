@@ -1,6 +1,83 @@
 {
   "components": {
     "schemas": {
+      "ActualDailyPoint": {
+        "properties": {
+          "modal_price": {
+            "title": "Modal Price",
+            "type": "number"
+          },
+          "observed_date": {
+            "format": "date",
+            "title": "Observed Date",
+            "type": "string"
+          },
+          "raw_row_count": {
+            "title": "Raw Row Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "observed_date",
+          "modal_price",
+          "raw_row_count"
+        ],
+        "title": "ActualDailyPoint",
+        "type": "object"
+      },
+      "ActualSeriesBlock": {
+        "properties": {
+          "aggregation": {
+            "const": "daily_median_modal_price",
+            "default": "daily_median_modal_price",
+            "title": "Aggregation",
+            "type": "string"
+          },
+          "first_observed_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Observed Date"
+          },
+          "last_observed_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Observed Date"
+          },
+          "observed_days_count": {
+            "title": "Observed Days Count",
+            "type": "integer"
+          },
+          "series": {
+            "items": {
+              "$ref": "#/components/schemas/ActualDailyPoint"
+            },
+            "title": "Series",
+            "type": "array"
+          }
+        },
+        "required": [
+          "first_observed_date",
+          "last_observed_date",
+          "observed_days_count",
+          "series"
+        ],
+        "title": "ActualSeriesBlock",
+        "type": "object"
+      },
       "ApplicationStatus": {
         "properties": {
           "available": {
@@ -32,6 +109,32 @@
         "title": "ArtifactDirectoryStatus",
         "type": "object"
       },
+      "BacktestSummary": {
+        "properties": {
+          "calibration_window": {
+            "title": "Calibration Window",
+            "type": "integer"
+          },
+          "horizons": {
+            "items": {
+              "$ref": "#/components/schemas/HorizonBacktestComparison"
+            },
+            "title": "Horizons",
+            "type": "array"
+          },
+          "warmup_days": {
+            "title": "Warmup Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "warmup_days",
+          "calibration_window",
+          "horizons"
+        ],
+        "title": "BacktestSummary",
+        "type": "object"
+      },
       "Capabilities": {
         "description": "Each capability is True only when a real, validated model backs it.",
         "properties": {
@@ -59,6 +162,361 @@
           "allocation"
         ],
         "title": "Capabilities",
+        "type": "object"
+      },
+      "CommodityRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "CommodityRef",
+        "type": "object"
+      },
+      "EligibilityReport": {
+        "properties": {
+          "coverage_ratio": {
+            "title": "Coverage Ratio",
+            "type": "number"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "excluded_non_positive_rows": {
+            "title": "Excluded Non Positive Rows",
+            "type": "integer"
+          },
+          "max_gap_days": {
+            "title": "Max Gap Days",
+            "type": "integer"
+          },
+          "max_gap_days_allowed": {
+            "title": "Max Gap Days Allowed",
+            "type": "integer"
+          },
+          "min_coverage_ratio_required": {
+            "title": "Min Coverage Ratio Required",
+            "type": "number"
+          },
+          "min_observed_days_required": {
+            "title": "Min Observed Days Required",
+            "type": "integer"
+          },
+          "observed_days": {
+            "title": "Observed Days",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "screened_unit_anomaly_rows": {
+            "title": "Screened Unit Anomaly Rows",
+            "type": "integer"
+          },
+          "span_days": {
+            "title": "Span Days",
+            "type": "integer"
+          },
+          "supported_commodity": {
+            "title": "Supported Commodity",
+            "type": "boolean"
+          },
+          "total_input_rows": {
+            "title": "Total Input Rows",
+            "type": "integer"
+          },
+          "unit_consistent": {
+            "title": "Unit Consistent",
+            "type": "boolean"
+          },
+          "valid_rows": {
+            "title": "Valid Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "eligible",
+          "supported_commodity",
+          "unit_consistent",
+          "observed_days",
+          "min_observed_days_required",
+          "span_days",
+          "coverage_ratio",
+          "min_coverage_ratio_required",
+          "max_gap_days",
+          "max_gap_days_allowed",
+          "total_input_rows",
+          "valid_rows",
+          "excluded_non_positive_rows",
+          "screened_unit_anomaly_rows",
+          "reasons"
+        ],
+        "title": "EligibilityReport",
+        "type": "object"
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "enum": [
+              "BAD_REQUEST",
+              "NOT_FOUND",
+              "METHOD_NOT_ALLOWED",
+              "PAYLOAD_TOO_LARGE",
+              "VALIDATION_ERROR",
+              "REQUEST_TIMEOUT",
+              "INTERNAL_ERROR"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldIssue"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requestid"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail",
+        "type": "object"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
+      "FieldIssue": {
+        "description": "One validation problem. Never echoes the submitted value.",
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "problem"
+        ],
+        "title": "FieldIssue",
+        "type": "object"
+      },
+      "ForecastBlock": {
+        "properties": {
+          "backtest_summary": {
+            "$ref": "#/components/schemas/BacktestSummary"
+          },
+          "cutoff_date": {
+            "format": "date",
+            "title": "Cutoff Date",
+            "type": "string"
+          },
+          "dataset_last_observed_date": {
+            "format": "date",
+            "title": "Dataset Last Observed Date",
+            "type": "string"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "interval_level": {
+            "default": 0.8,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Interval Level",
+            "type": "number"
+          },
+          "interval_method": {
+            "const": "causal_empirical_conformal_residuals",
+            "default": "causal_empirical_conformal_residuals",
+            "title": "Interval Method",
+            "type": "string"
+          },
+          "is_live_forecast": {
+            "const": false,
+            "default": false,
+            "title": "Is Live Forecast",
+            "type": "boolean"
+          },
+          "model_version": {
+            "title": "Model Version",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          },
+          "selected_model": {
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ],
+            "title": "Selected Model",
+            "type": "string"
+          },
+          "selection_reason": {
+            "title": "Selection Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cutoff_date",
+          "dataset_last_observed_date",
+          "selected_model",
+          "selection_reason",
+          "model_version",
+          "generated_at",
+          "points",
+          "backtest_summary"
+        ],
+        "title": "ForecastBlock",
+        "type": "object"
+      },
+      "ForecastMeta": {
+        "properties": {
+          "data_status": {
+            "const": "historical_snapshot",
+            "default": "historical_snapshot",
+            "title": "Data Status",
+            "type": "string"
+          },
+          "is_live": {
+            "const": false,
+            "default": false,
+            "title": "Is Live",
+            "type": "boolean"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          }
+        },
+        "required": [
+          "notice"
+        ],
+        "title": "ForecastMeta",
+        "type": "object"
+      },
+      "ForecastPoint": {
+        "properties": {
+          "backtest": {
+            "$ref": "#/components/schemas/ModelHorizonMetrics"
+          },
+          "horizon_days": {
+            "enum": [
+              1,
+              3,
+              7
+            ],
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "interval_half_width": {
+            "title": "Interval Half Width",
+            "type": "number"
+          },
+          "lower_price": {
+            "title": "Lower Price",
+            "type": "number"
+          },
+          "point_price": {
+            "title": "Point Price",
+            "type": "number"
+          },
+          "selected_model": {
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ],
+            "title": "Selected Model",
+            "type": "string"
+          },
+          "target_date": {
+            "format": "date",
+            "title": "Target Date",
+            "type": "string"
+          },
+          "upper_price": {
+            "title": "Upper Price",
+            "type": "number"
+          }
+        },
+        "required": [
+          "horizon_days",
+          "target_date",
+          "point_price",
+          "lower_price",
+          "upper_price",
+          "interval_half_width",
+          "selected_model",
+          "backtest"
+        ],
+        "title": "ForecastPoint",
         "type": "object"
       },
       "HealthResponse": {
@@ -89,6 +547,414 @@
           "uptime_seconds"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "HorizonBacktestComparison": {
+        "properties": {
+          "horizon_days": {
+            "enum": [
+              1,
+              3,
+              7
+            ],
+            "title": "Horizon Days",
+            "type": "integer"
+          },
+          "persistence": {
+            "$ref": "#/components/schemas/ModelHorizonMetrics"
+          },
+          "rolling_7d_median": {
+            "$ref": "#/components/schemas/ModelHorizonMetrics"
+          },
+          "selected_model": {
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ],
+            "title": "Selected Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "horizon_days",
+          "selected_model",
+          "persistence",
+          "rolling_7d_median"
+        ],
+        "title": "HorizonBacktestComparison",
+        "type": "object"
+      },
+      "MandiModalForecastRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Date"
+          },
+          "commodity": {
+            "$ref": "#/components/schemas/CommodityRef"
+          },
+          "horizons": {
+            "items": {
+              "enum": [
+                1,
+                3,
+                7
+              ],
+              "type": "integer"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Horizons",
+            "type": "array"
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketRef"
+          },
+          "observations": {
+            "items": {
+              "$ref": "#/components/schemas/MandiObservationInput"
+            },
+            "maxItems": 5000,
+            "minItems": 1,
+            "title": "Observations",
+            "type": "array"
+          },
+          "window_days": {
+            "default": 90,
+            "maximum": 366.0,
+            "minimum": 7.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "commodity",
+          "market",
+          "observations"
+        ],
+        "title": "MandiModalForecastRequest",
+        "type": "object"
+      },
+      "MandiModalForecastResponse": {
+        "properties": {
+          "actuals": {
+            "$ref": "#/components/schemas/ActualSeriesBlock"
+          },
+          "commodity": {
+            "$ref": "#/components/schemas/CommodityRef"
+          },
+          "disclosures": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Disclosures",
+            "type": "array"
+          },
+          "eligibility": {
+            "$ref": "#/components/schemas/EligibilityReport"
+          },
+          "forecast": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "market": {
+            "$ref": "#/components/schemas/MarketRef"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ForecastMeta"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/UnitMetadata"
+          }
+        },
+        "required": [
+          "status",
+          "commodity",
+          "market",
+          "unit",
+          "eligibility",
+          "actuals",
+          "disclosures",
+          "meta"
+        ],
+        "title": "MandiModalForecastResponse",
+        "type": "object"
+      },
+      "MandiObservationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "grade": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade"
+          },
+          "max_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Price"
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Price"
+          },
+          "modal_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modal Price"
+          },
+          "observed_date": {
+            "format": "date",
+            "title": "Observed Date",
+            "type": "string"
+          },
+          "price_currency": {
+            "default": "INR",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Price Currency",
+            "type": "string"
+          },
+          "price_unit": {
+            "default": "quintal",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Price Unit",
+            "type": "string"
+          },
+          "quality_flags": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Quality Flags",
+            "type": "array"
+          },
+          "quality_status": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality Status"
+          },
+          "unit_basis": {
+            "default": "assumed_from_documentation",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Unit Basis",
+            "type": "string"
+          },
+          "variety_label": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variety Label"
+          }
+        },
+        "required": [
+          "observed_date",
+          "modal_price"
+        ],
+        "title": "MandiObservationInput",
+        "type": "object"
+      },
+      "MarketRef": {
+        "additionalProperties": false,
+        "properties": {
+          "district_status": {
+            "default": "unresolved",
+            "enum": [
+              "resolved",
+              "unresolved"
+            ],
+            "title": "District Status",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "state_name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Name"
+          },
+          "verification_status": {
+            "default": "unverified",
+            "enum": [
+              "unverified",
+              "verified"
+            ],
+            "title": "Verification Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "MarketRef",
+        "type": "object"
+      },
+      "ModelHorizonMetrics": {
+        "properties": {
+          "evaluated_count": {
+            "title": "Evaluated Count",
+            "type": "integer"
+          },
+          "mae": {
+            "title": "Mae",
+            "type": "number"
+          },
+          "model_id": {
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ],
+            "title": "Model Id",
+            "type": "string"
+          },
+          "pi80_coverage_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pi80 Coverage Pct"
+          },
+          "pi80_evaluated_count": {
+            "title": "Pi80 Evaluated Count",
+            "type": "integer"
+          },
+          "pi80_mean_width": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pi80 Mean Width"
+          },
+          "rmse": {
+            "title": "Rmse",
+            "type": "number"
+          },
+          "target_availability_pct": {
+            "title": "Target Availability Pct",
+            "type": "number"
+          },
+          "wape_pct": {
+            "title": "Wape Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "model_id",
+          "evaluated_count",
+          "target_availability_pct",
+          "mae",
+          "rmse",
+          "wape_pct",
+          "pi80_evaluated_count",
+          "pi80_coverage_pct",
+          "pi80_mean_width"
+        ],
+        "title": "ModelHorizonMetrics",
         "type": "object"
       },
       "ModelsStatus": {
@@ -162,6 +1028,48 @@
         ],
         "title": "ReadinessResponse",
         "type": "object"
+      },
+      "UnitMetadata": {
+        "properties": {
+          "price_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Currency"
+          },
+          "price_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Unit"
+          },
+          "unit_basis": {
+            "title": "Unit Basis",
+            "type": "string"
+          },
+          "unit_note": {
+            "title": "Unit Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "price_currency",
+          "price_unit",
+          "unit_basis",
+          "unit_note"
+        ],
+        "title": "UnitMetadata",
+        "type": "object"
       }
     }
   },
@@ -221,6 +1129,68 @@
         "summary": "Readiness for ML work",
         "tags": [
           "operations"
+        ]
+      }
+    },
+    "/v1/forecast/mandi-modal": {
+      "post": {
+        "description": "Evaluates continuity, unit consistency and unit-scale anomaly screening on supplied historical mandi modal observations (INR/quintal), runs chronological rolling-origin backtesting for persistence and rolling-7-day-median baselines, selects the lowest-MAE appropriate baseline per horizon, and emits causal 80% conformal prediction intervals or status='unavailable' when ineligible.",
+        "operationId": "forecast_mandi_modal_v1_forecast_mandi_modal_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MandiModalForecastRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MandiModalForecastResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Generate causal 1/3/7-day mandi modal price baseline forecasts",
+        "tags": [
+          "forecast"
         ]
       }
     }

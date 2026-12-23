@@ -3,15 +3,10 @@
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
 
-SERVICE_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SERVICE_DIR / "scripts"))
-
-import export_openapi  # noqa: E402
+from scripts import export_openapi
 
 
 def test_committed_openapi_document_matches_the_code() -> None:
@@ -25,7 +20,7 @@ def test_committed_openapi_document_matches_the_code() -> None:
     )
 
 
-def test_operational_endpoints_are_documented() -> None:
+def test_operational_and_forecast_endpoints_are_documented() -> None:
     paths = export_openapi.build_document()["paths"]
 
-    assert set(paths) >= {"/health", "/ready"}  # type: ignore[arg-type]
+    assert set(paths) >= {"/health", "/ready", "/v1/forecast/mandi-modal"}  # type: ignore[arg-type]

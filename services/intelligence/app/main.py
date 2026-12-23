@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api import health
+from app.api import forecast, health
 from app.config import SERVICE_NAME, SERVICE_VERSION, Settings, get_settings
 from app.core.errors import register_error_handlers
 from app.core.logging import configure_logging
@@ -63,4 +63,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     install_request_guard(app, settings)
     app.include_router(health.router)
+    app.include_router(forecast.router)
     return app
