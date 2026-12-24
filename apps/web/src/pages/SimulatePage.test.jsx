@@ -212,6 +212,9 @@ describe('SimulatePage (What-If Simulator MVP)', () => {
     // Switch to +7d point estimate (₹2,100) => gross 21,000 - 1,500 = ₹19,500
     fireEvent.click(screen.getByRole('radio', { name: /\+7d point estimate/i }));
     expect(await screen.findByText('₹19,500')).toBeVisible();
+    // Result values must stay single-line on mobile (no wrapping like "19\nqtl").
+    expect(screen.getAllByText('10 qtl')[0].className).toContain('whitespace-nowrap');
+    expect(screen.getAllByText('10 qtl')[0].className).toContain('shrink-0');
     expect(screen.getAllByText(/not guaranteed/i).length).toBeGreaterThanOrEqual(2);
     expect(
       screen.getByRole('button', { name: /run full multi-mandi optimization/i }),

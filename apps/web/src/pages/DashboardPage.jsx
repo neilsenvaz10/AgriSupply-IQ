@@ -536,6 +536,13 @@ export function DashboardPage() {
                     : 'Loading districts…'
             }
             unavailable={!stateId || districts.status !== 'ready'}
+            unavailableNote={
+              !stateId
+                ? 'Choose a state first.'
+                : districts.status === 'error'
+                  ? 'Districts could not be loaded.'
+                  : 'Loading districts…'
+            }
             options={districtOptions}
             value={districtId}
             onChange={(value) => {

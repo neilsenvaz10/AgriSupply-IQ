@@ -180,6 +180,10 @@ describe('Dashboard (historical mandi prices)', () => {
     renderApp('/dashboard', { fetchImpl });
     await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
 
+    expect(selectLabelled('District')).toBeDisabled();
+    expect(screen.getByText('Choose a state first.')).toBeVisible();
+    expect(screen.queryByText(/Not available until the registry is loaded/i)).toBeNull();
+
     choose(selectLabelled('State'), id(11));
     await waitFor(() =>
       expect(

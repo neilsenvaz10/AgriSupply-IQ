@@ -821,61 +821,61 @@ export function SimulatePage() {
                 </div>
 
                 <dl className="divide-y divide-outline-variant/25 rounded-xl bg-surface-container-low px-space-sm text-label-sm">
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">Entered harvest quantity</dt>
-                    <dd className="font-bold tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap font-bold tabular-nums">
                       {formatQtl(simulation.result.quantityQtl)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">
                       Effective sellable quantity
                       {simulation.result.lostQuantityQtl > 0
                         ? ` (−${formatQtl(simulation.result.lostQuantityQtl)} hypothetical loss)`
                         : ''}
                     </dt>
-                    <dd className="font-bold tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap font-bold tabular-nums">
                       {formatQtl(simulation.result.effectiveQuantityQtl)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">
                       Scenario price used
                       {priceShiftPct !== 0
                         ? ` (after ${formatSignedPct(priceShiftPct)} shift)`
                         : ''}
                     </dt>
-                    <dd className="font-bold tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap font-bold tabular-nums">
                       {formatInr2(simulation.result.effectivePricePerQtl)} / qtl
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">Gross revenue (sellable qty)</dt>
-                    <dd className="font-bold tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap font-bold tabular-nums">
                       {formatWholeRupees(simulation.result.grossRevenueInr)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">Transport cost (entered)</dt>
-                    <dd className="tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap tabular-nums">
                       −{formatWholeRupees(simulation.result.costs.transportCostInr)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">Handling cost (entered)</dt>
-                    <dd className="tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap tabular-nums">
                       −{formatWholeRupees(simulation.result.costs.handlingCostInr)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5">
                     <dt className="text-on-surface-variant">Other fees (entered)</dt>
-                    <dd className="tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap tabular-nums">
                       −{formatWholeRupees(simulation.result.costs.otherFeesCostInr)}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-2 py-2.5 font-extrabold text-on-surface">
+                  <div className="flex items-baseline justify-between gap-3 py-2.5 font-extrabold text-on-surface">
                     <dt>Total entered costs</dt>
-                    <dd className="tabular-nums">
+                    <dd className="shrink-0 whitespace-nowrap tabular-nums">
                       −{formatWholeRupees(simulation.result.costs.totalCostsInr)}
                     </dd>
                   </div>
