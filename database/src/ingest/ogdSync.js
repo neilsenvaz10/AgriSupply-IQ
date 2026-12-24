@@ -793,6 +793,7 @@ export async function syncOgdDateRange(options) {
       commodity,
       loaded: ingestRes.loaded ?? ingestRes.wouldLoad ?? 0,
       duplicate: ingestRes.duplicate ?? 0,
+      conflicting: ingestRes.conflicting ?? 0,
       rejected: ingestRes.rejected ?? 0,
     });
   }

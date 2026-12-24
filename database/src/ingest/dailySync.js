@@ -15,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   statSync,
@@ -30,6 +31,9 @@ export const DEFAULT_DAILY_SYNC_DAYS = 3;
 export const MAX_DAILY_SYNC_DAYS = 7;
 /** A lock older than this is treated as left behind by a crashed run. */
 export const DEFAULT_LOCK_STALE_MS = 3 * 60 * 60 * 1000;
+/** Default thresholds for stale-feed and missed-run detection. */
+export const DEFAULT_MAX_RUN_AGE_HOURS = 36;
+export const DEFAULT_MAX_SOURCE_LAG_DAYS = 2;
 
 /** Process exit codes of a daily run. The scheduler alerts on anything but 0. */
 export const DAILY_EXIT = Object.freeze({
@@ -142,6 +146,7 @@ export function createTaskRecorder() {
       } else if (step.phase === 'ingest') {
         task.loaded = step.loaded;
         task.duplicate = step.duplicate;
+        task.conflicting = step.conflicting ?? 0;
         task.rejected = step.rejected;
         task.ingested = true;
       }
@@ -263,3 +268,204 @@ export function writeRunReport(dir, report) {
 
 /** @param {string} path */
 export const lockExists = (path) => existsSync(path);
+
+/**
+ * Reads the current lock file state without modifying it.
+ *
+ * @param {string} lockPath
+ * @param {{ now?: Date, staleMs?: number }} [options]
+ */
+export function inspectLockStatus(
+  lockPath,
+  { now = new Date(), staleMs = DEFAULT_LOCK_STALE_MS } = {},
+) {
+  if (!existsSync(lockPath)) {
+    return { held: false, stale: false, heldSince: null, ageMs: null };
+  }
+  /** @type {string | null} */
+  let heldSince = null;
+  try {
+    heldSince = JSON.parse(readFileSync(lockPath, 'utf8')).acquiredAt ?? null;
+  } catch {
+    // unreadable lock: judge by file modification time
+  }
+  const refMs = heldSince ? Date.parse(heldSince) : statSync(lockPath).mtimeMs;
+  const ageMs = Number.isFinite(refMs) ? Math.max(0, now.getTime() - refMs) : null;
+  return {
+    held: true,
+    stale: ageMs !== null ? ageMs >= staleMs : false,
+    heldSince,
+    ageMs,
+  };
+}
+
+/**
+ * Reads all JSON run reports from `dir`, sorted newest-first by `startedAt`. Corrupt or unreadable
+ * files are counted rather than silently dropped.
+ *
+ * @param {string} dir
+ * @returns {{ reports: Array<Record<string, any>>, corruptReportCount: number }}
+ */
+export function loadRunReports(dir) {
+  if (!existsSync(dir)) return { reports: [], corruptReportCount: 0 };
+  const files = readdirSync(dir).filter(
+    (f) => f.startsWith('ogd-daily-sync_') && f.endsWith('.json'),
+  );
+  /** @type {Array<Record<string, any>>} */
+  const reports = [];
+  let corruptReportCount = 0;
+  for (const file of files) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        parsed.kind === 'ogd-daily-sync-run' &&
+        typeof parsed.startedAt === 'string' &&
+        Number.isFinite(Date.parse(parsed.startedAt))
+      ) {
+        reports.push(parsed);
+      } else {
+        corruptReportCount += 1;
+      }
+    } catch {
+      corruptReportCount += 1;
+    }
+  }
+  reports.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  return { reports, corruptReportCount };
+}
+
+/**
+ * Evaluates daily sync health for stale-feed and failed-run monitoring.
+ *
+ * @param {Array<Record<string, any>>} reports
+ * @param {{
+ *   now?: Date,
+ *   maxRunAgeHours?: number,
+ *   maxSourceLagDays?: number,
+ *   corruptReportCount?: number,
+ *   lock?: { held: boolean, stale: boolean, heldSince: string | null, ageMs: number | null } | null,
+ * }} [options]
+ */
+export function evaluateSyncHealth(
+  reports,
+  {
+    now = new Date(),
+    maxRunAgeHours = DEFAULT_MAX_RUN_AGE_HOURS,
+    maxSourceLagDays = DEFAULT_MAX_SOURCE_LAG_DAYS,
+    corruptReportCount = 0,
+    lock = null,
+  } = {},
+) {
+  /** @type {string[]} */
+  const issues = [];
+  let severity = 0; // 0 = healthy, 1 = warning, 2 = unhealthy
+  const flag = (level, msg) => {
+    severity = Math.max(severity, level);
+    issues.push(msg);
+  };
+
+  if (corruptReportCount > 0) {
+    flag(1, `${corruptReportCount} unreadable or malformed sync report file(s) found.`);
+  }
+  if (lock?.held && lock.stale) {
+    flag(1, `Stale sync lock present (held since ${lock.heldSince ?? 'unknown'}).`);
+  }
+
+  const ordered = [...reports].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  const latestRun = ordered[0] ?? null;
+  if (!latestRun) {
+    flag(2, 'No daily sync run reports found.');
+    return {
+      status: /** @type {const} */ ('unhealthy'),
+      exitCode: 1,
+      issues,
+      latestRun: null,
+      latestOkRun: null,
+      latestDataDate: null,
+      sourceLagDays: null,
+      runAgeHours: null,
+      lock,
+    };
+  }
+
+  if (latestRun.status !== 'ok') {
+    flag(
+      2,
+      `Latest run (${latestRun.startedAt}) ended with status "${latestRun.status}"${latestRun.reason ? `: ${latestRun.reason}` : ''}.`,
+    );
+  }
+
+  const latestOkRun = ordered.find((r) => r.status === 'ok') ?? null;
+  /** @type {number | null} */
+  let runAgeHours = null;
+  if (!latestOkRun) {
+    flag(2, 'No successful ("ok") daily sync run has been recorded.');
+  } else {
+    const finishedMs = Date.parse(latestOkRun.finishedAt ?? latestOkRun.startedAt);
+    runAgeHours = Math.round(((now.getTime() - finishedMs) / 3_600_000) * 10) / 10;
+    if (runAgeHours > maxRunAgeHours) {
+      flag(
+        2,
+        `Last successful run is ${runAgeHours}h old (threshold: ${maxRunAgeHours}h) — missed or failing schedule.`,
+      );
+    }
+  }
+
+  /** @type {string | null} */
+  let latestDataDate = null;
+  for (const r of ordered) {
+    for (const task of Array.isArray(r.tasks) ? r.tasks : []) {
+      if (Number(task?.apiRows ?? 0) > 0 && typeof task?.date === 'string') {
+        if (!latestDataDate || task.date > latestDataDate) {
+          latestDataDate = task.date;
+        }
+      }
+    }
+  }
+  const today = todayInIndia(now);
+  /** @type {number | null} */
+  let sourceLagDays = null;
+  if (!latestDataDate) {
+    flag(2, 'No non-empty source arrival date found in sync reports.');
+  } else {
+    sourceLagDays = Math.round(
+      (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${latestDataDate}T00:00:00Z`)) / 86_400_000,
+    );
+    if (sourceLagDays > maxSourceLagDays) {
+      flag(
+        1,
+        `Source feed is stale: latest non-empty date is ${latestDataDate} (${sourceLagDays} day(s) behind ${today}; threshold: ${maxSourceLagDays} day(s)).`,
+      );
+    }
+  }
+
+  const status = severity >= 2 ? 'unhealthy' : severity === 1 ? 'warning' : 'healthy';
+  const exitCode = severity >= 2 ? 1 : severity === 1 ? 2 : 0;
+  return {
+    status: /** @type {'healthy' | 'warning' | 'unhealthy'} */ (status),
+    exitCode,
+    issues,
+    latestRun: {
+      startedAt: latestRun.startedAt,
+      finishedAt: latestRun.finishedAt ?? null,
+      mode: latestRun.mode ?? null,
+      status: latestRun.status,
+      exitCode: latestRun.exitCode ?? null,
+      totals: latestRun.totals ?? null,
+    },
+    latestOkRun: latestOkRun
+      ? {
+          startedAt: latestOkRun.startedAt,
+          finishedAt: latestOkRun.finishedAt ?? null,
+          mode: latestOkRun.mode ?? null,
+          totals: latestOkRun.totals ?? null,
+        }
+      : null,
+    latestDataDate,
+    sourceLagDays,
+    runAgeHours,
+    lock,
+  };
+}

@@ -19,7 +19,11 @@ import {
   classifyRun,
   computeRollingWindow,
   createTaskRecorder,
+  evaluateSyncHealth,
+  inspectLockStatus,
+  loadRunReports,
   todayInIndia,
+  writeRunReport,
 } from './dailySync.js';
 import { OgdConfigurationError } from './ogdClient.js';
 
@@ -141,6 +145,7 @@ describe('task recorder and report', () => {
       commodity: 'Potato',
       loaded: 5,
       duplicate: 14,
+      conflicting: 2,
       rejected: 1,
     });
     expect(r.tasks()).toEqual([
@@ -151,6 +156,7 @@ describe('task recorder and report', () => {
         apiRows: 20,
         loaded: 5,
         duplicate: 14,
+        conflicting: 2,
         rejected: 1,
         ingested: true,
       },
@@ -330,5 +336,164 @@ describe('ogd:sync --days (mock source, no database, no network)', () => {
       main(args(['--write'].concat(['--json'])).filter((a) => a !== '--fetch-only')),
     ).rejects.toThrow(/DEVELOPMENT database|needs --yes|Confirmation/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('fails closed with a failed report and frees the lock on malformed JSON payloads', async () => {
+    fetchMock.mockImplementation(async () => new Response('<<<not-json>>>', { status: 200 }));
+    await expect(main(args(['--json']))).rejects.toThrow();
+    const report = readReport();
+    expect(report).toMatchObject({ status: 'failed', exitCode: DAILY_EXIT.FAILED });
+    expect(existsSync(join(dir, 'daily.lock'))).toBe(false);
+  }, 60_000);
+
+  it('fails closed with a failed report and frees the lock on truncated pagination', async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            total: 5000,
+            records: [
+              {
+                State: 'Uttar Pradesh',
+                District: 'Agra',
+                Market: 'Agra',
+                Commodity: 'Potato',
+                Variety: 'Local',
+                Grade: 'FAQ',
+                Arrival_Date: '22/12/2026',
+                Min_Price: '1100',
+                Max_Price: '1300',
+                Modal_Price: '1200',
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    await expect(main(args(['--limit', '1', '--max-pages', '1', '--json']))).rejects.toThrow(
+      /truncated/i,
+    );
+    const report = readReport();
+    expect(report).toMatchObject({ status: 'failed', exitCode: DAILY_EXIT.FAILED });
+    expect(existsSync(join(dir, 'daily.lock'))).toBe(false);
+  }, 60_000);
+});
+
+describe('stale-feed and failed-run detection', () => {
+  /** @type {string} */
+  let dir;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'fasalytics-status-'));
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const makeReport = (startedAt, status, dataDate, apiRows = 100) =>
+    buildRunReport({
+      startedAt: new Date(startedAt),
+      finishedAt: new Date(Date.parse(startedAt) + 15_000),
+      mode: 'write',
+      resourceId: '35985678-0d79-46b4-9ed6-6f13308a1d24',
+      window: { fromDate: '2026-12-22', toDate: '2026-12-24', days: 3 },
+      commodities: ['Potato', 'Onion', 'Wheat'],
+      allowNewMarkets: false,
+      concurrency: 1,
+      tasks: [{ date: dataDate, commodity: 'Potato', source: 'api', apiRows }],
+      totals: {
+        totalTasks: 9,
+        completedTasks: status === 'ok' ? 9 : 4,
+        fetchedFromApi: 9,
+        reusedFromSnapshot: 0,
+        totalApiRecords: apiRows,
+        read: apiRows,
+        loaded: 0,
+        wouldLoad: 0,
+        duplicate: apiRows,
+        conflicting: 0,
+        rejected: 0,
+      },
+      outcome: {
+        status,
+        exitCode: status === 'ok' ? 0 : 1,
+        reason: status === 'ok' ? null : 'simulated failure',
+      },
+    });
+
+  it('reports unhealthy when no reports exist', () => {
+    const h = evaluateSyncHealth([], { now: new Date('2026-12-24T06:00:00Z') });
+    expect(h.status).toBe('unhealthy');
+    expect(h.exitCode).toBe(1);
+    expect(h.issues[0]).toMatch(/No daily sync run reports/);
+  });
+
+  it('reports healthy for a recent ok run with fresh source data', () => {
+    const h = evaluateSyncHealth([makeReport('2026-12-24T02:00:00Z', 'ok', '2026-12-23')], {
+      now: new Date('2026-12-24T06:00:00Z'),
+      lock: { held: false, stale: false, heldSince: null, ageMs: null },
+    });
+    expect(h.status).toBe('healthy');
+    expect(h.exitCode).toBe(0);
+    expect(h.latestDataDate).toBe('2026-12-23');
+    expect(h.sourceLagDays).toBe(1);
+    expect(h.issues).toEqual([]);
+  });
+
+  it('reports unhealthy when the latest run failed even if an earlier run succeeded', () => {
+    const h = evaluateSyncHealth(
+      [
+        makeReport('2026-12-23T02:00:00Z', 'ok', '2026-12-22'),
+        makeReport('2026-12-24T02:00:00Z', 'failed', '2026-12-23', 0),
+      ],
+      { now: new Date('2026-12-24T06:00:00Z') },
+    );
+    expect(h.status).toBe('unhealthy');
+    expect(h.exitCode).toBe(1);
+    expect(h.issues.some((i) => i.includes('status "failed"'))).toBe(true);
+  });
+
+  it('reports unhealthy when the last ok run exceeds maxRunAgeHours', () => {
+    const h = evaluateSyncHealth([makeReport('2026-12-22T02:00:00Z', 'ok', '2026-12-23')], {
+      now: new Date('2026-12-24T06:00:00Z'),
+      maxRunAgeHours: 36,
+    });
+    expect(h.status).toBe('unhealthy');
+    expect(h.issues.some((i) => i.includes('missed or failing schedule'))).toBe(true);
+  });
+
+  it('reports warning when the source feed lags beyond maxSourceLagDays or lock is stale', () => {
+    const h = evaluateSyncHealth([makeReport('2026-12-24T02:00:00Z', 'ok', '2026-12-20')], {
+      now: new Date('2026-12-24T06:00:00Z'),
+      maxSourceLagDays: 2,
+      lock: { held: true, stale: true, heldSince: '2026-12-24T00:00:00Z', ageMs: 6 * 3600_000 },
+    });
+    expect(h.status).toBe('warning');
+    expect(h.exitCode).toBe(2);
+    expect(h.sourceLagDays).toBe(4);
+    expect(h.issues.some((i) => i.includes('Source feed is stale'))).toBe(true);
+    expect(h.issues.some((i) => i.includes('Stale sync lock'))).toBe(true);
+  });
+
+  it('loads valid reports, counts corrupt files, and exposes ogd:status exit codes', async () => {
+    const reportDir = join(dir, 'reports');
+    const lockFile = join(dir, 'daily.lock');
+    writeRunReport(reportDir, makeReport(new Date().toISOString(), 'ok', todayInIndia()));
+    writeFileSync(join(reportDir, 'ogd-daily-sync_bad_failed.json'), '{bad json');
+    const loaded = loadRunReports(reportDir);
+    expect(loaded.reports).toHaveLength(1);
+    expect(loaded.corruptReportCount).toBe(1);
+    expect(inspectLockStatus(lockFile).held).toBe(false);
+
+    const code = await main([
+      'ogd:status',
+      '--report-dir',
+      reportDir,
+      '--lock-file',
+      lockFile,
+      '--json',
+    ]);
+    expect(code).toBe(2); // warning because of corrupt report file
   });
 });

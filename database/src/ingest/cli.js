@@ -12,6 +12,7 @@
  *                      --days N  rolling daily window of the last N days (default 3, max 7; Potato, Onion, Wheat;
  *                                never creates markets; always re-reads the window; one run at a time; writes a
  *                                run report). See docs/operations/OGD_DAILY_SYNC_RUNBOOK.md
+ *   ogd:status         check daily sync run reports and lock state for failed runs or stale feeds (read-only)
  *   report             write the quality and alias reports from the database (read-only)
  *
  * SAFETY
@@ -43,11 +44,16 @@ import {
   DAILY_EXIT,
   DAILY_SYNC_COMMODITIES,
   DEFAULT_DAILY_SYNC_DAYS,
+  DEFAULT_MAX_RUN_AGE_HOURS,
+  DEFAULT_MAX_SOURCE_LAG_DAYS,
   acquireLock,
   buildRunReport,
   classifyRun,
   computeRollingWindow,
   createTaskRecorder,
+  evaluateSyncHealth,
+  inspectLockStatus,
+  loadRunReports,
   writeRunReport,
 } from './dailySync.js';
 import {
@@ -102,6 +108,8 @@ const OPTIONS = /** @type {const} */ ({
   'report-dir': { type: 'string' },
   'lock-file': { type: 'string' },
   'snapshot-dir': { type: 'string' },
+  'max-run-age-hours': { type: 'string' },
+  'max-source-lag-days': { type: 'string' },
   json: { type: 'boolean', default: false },
   help: { type: 'boolean', default: false },
 });
@@ -487,7 +495,7 @@ export async function main(argv) {
               if (!values.json) {
                 const detail =
                   step.phase === 'ingest'
-                    ? `${write && !fetchOnly ? 'loaded' : 'would load'} ${step.loaded}, duplicate ${step.duplicate}, quarantined ${step.rejected}`
+                    ? `${write && !fetchOnly ? 'loaded' : 'would load'} ${step.loaded}, duplicate ${step.duplicate}, conflicting ${step.conflicting ?? 0}, quarantined ${step.rejected}`
                     : `${step.rows} rows`;
                 console.log(`  [${step.phase}] ${step.isoDate} ${step.commodity}: ${detail}`);
               }
@@ -597,6 +605,54 @@ export async function main(argv) {
       lock?.acquired && lock.release();
       await pool?.end();
     }
+  }
+  if (command === 'ogd:status') {
+    const syncRoot = values['snapshot-dir']
+      ? resolve(values['snapshot-dir'])
+      : DEFAULT_OGD_SNAPSHOT_ROOT;
+    const reportDir = values['report-dir']
+      ? resolve(values['report-dir'])
+      : join(syncRoot, '_daily-sync', 'reports');
+    const lockPath = values['lock-file']
+      ? resolve(values['lock-file'])
+      : join(syncRoot, '_daily-sync', 'daily-sync.lock');
+    const maxRunAgeHours = values['max-run-age-hours']
+      ? Number(values['max-run-age-hours'])
+      : DEFAULT_MAX_RUN_AGE_HOURS;
+    const maxSourceLagDays = values['max-source-lag-days']
+      ? Number(values['max-source-lag-days'])
+      : DEFAULT_MAX_SOURCE_LAG_DAYS;
+    if (!Number.isFinite(maxRunAgeHours) || maxRunAgeHours <= 0) {
+      throw new Error('--max-run-age-hours must be a positive number.');
+    }
+    if (!Number.isFinite(maxSourceLagDays) || maxSourceLagDays < 0) {
+      throw new Error('--max-source-lag-days must be a non-negative number.');
+    }
+    const { reports, corruptReportCount } = loadRunReports(reportDir);
+    const lock = inspectLockStatus(lockPath);
+    const health = evaluateSyncHealth(reports, {
+      maxRunAgeHours,
+      maxSourceLagDays,
+      corruptReportCount,
+      lock,
+    });
+    if (values.json) {
+      console.log(JSON.stringify(health, null, 2));
+    } else {
+      console.log(`OGD daily sync status: ${health.status.toUpperCase()}`);
+      console.log(
+        `  latestRun: ${health.latestRun ? `${health.latestRun.startedAt} (${health.latestRun.mode}, ${health.latestRun.status})` : 'none'}`,
+      );
+      console.log(`  runAgeHours: ${health.runAgeHours ?? 'n/a'} (max ${maxRunAgeHours}h)`);
+      console.log(
+        `  latestDataDate: ${health.latestDataDate ?? 'none'} (lag ${health.sourceLagDays ?? 'n/a'}d, max ${maxSourceLagDays}d)`,
+      );
+      console.log(
+        `  lock: ${lock.held ? `${lock.stale ? 'STALE' : 'held'} since ${lock.heldSince ?? 'unknown'}` : 'free'}`,
+      );
+      for (const issue of health.issues) console.log(`  issue: ${issue}`);
+    }
+    return health.exitCode;
   }
   throw new Error(`Unknown command "${command}". Run with --help.`);
 }
