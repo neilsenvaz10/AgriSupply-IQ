@@ -2,6 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { corsAllowlist } from './middleware/cors.js';
 import { createRateLimiters } from './middleware/rateLimit.js';
+import { requireInternalProbe } from './middleware/requireInternalProbe.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
 import { requestId } from './middleware/requestId.js';
@@ -55,6 +56,7 @@ export function createApp(config, deps = {}) {
   const limiters = createRateLimiters(config, logger);
   app.use('/api/v1', limiters.publicApi);
   app.use(['/ready', '/health/dependencies'], limiters.probes);
+  app.use(['/ready', '/health/dependencies'], requireInternalProbe(config.internalHealthToken));
   app.use(requestTimeout(config.requestTimeoutMs));
   // The personal endpoint takes a few hundred bytes: refuse anything larger before the general parser sees it.
   app.use('/api/v1/me', express.json({ limit: PROFILE_BODY_LIMIT }));

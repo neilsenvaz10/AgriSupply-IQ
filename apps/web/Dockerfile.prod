@@ -1,0 +1,48 @@
+# FASALYTICS web (React + Vite) - production static image.
+# Multi-stage build: compiles static assets into dist/ and serves them via a zero-dependency,
+# non-root Node static server (never Vite dev server). Reuses the pinned node:24.22-slim image.
+# Only public build-time identifiers (VITE_API_BASE_URL, VITE_FIREBASE_*) are passed as build args.
+# NEVER pass database credentials or server secrets to this Dockerfile.
+
+FROM node:24.22-slim AS builder
+
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY . .
+
+ARG VITE_API_BASE_URL
+ARG VITE_FIREBASE_API_KEY
+ARG VITE_FIREBASE_AUTH_DOMAIN
+ARG VITE_FIREBASE_PROJECT_ID
+ARG VITE_FIREBASE_APP_ID
+
+ENV VITE_API_BASE_URL=${VITE_API_BASE_URL} \
+    VITE_FIREBASE_API_KEY=${VITE_FIREBASE_API_KEY} \
+    VITE_FIREBASE_AUTH_DOMAIN=${VITE_FIREBASE_AUTH_DOMAIN} \
+    VITE_FIREBASE_PROJECT_ID=${VITE_FIREBASE_PROJECT_ID} \
+    VITE_FIREBASE_APP_ID=${VITE_FIREBASE_APP_ID}
+
+RUN npm run build
+
+FROM node:24.22-slim AS runtime
+
+ENV NODE_ENV=production \
+    WEB_HOST=0.0.0.0 \
+    WEB_PORT=8080
+
+WORKDIR /app
+RUN chown node:node /app
+USER node
+
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/scripts/serve-dist.mjs ./scripts/serve-dist.mjs
+
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.WEB_PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+
+CMD ["node", "scripts/serve-dist.mjs"]

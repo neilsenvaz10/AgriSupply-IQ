@@ -32,6 +32,8 @@
  * @property {string | null} firebaseProjectId Firebase project whose ID tokens the API accepts, or null
  *   when sign-in is not configured (personal endpoints then answer 503 AUTH_UNAVAILABLE; public endpoints
  *   are unaffected). It is a public identifier, not a secret; no service-account key is needed to verify tokens.
+ * @property {string | null} internalHealthToken Shared token required to access `/ready` and
+ *   `/health/dependencies` (required when `NODE_ENV=production`). Never log or echo this value.
  * @property {number} requestTimeoutMs
  * @property {string} bodyLimit JSON / urlencoded body size limit.
  * @property {LogLevel} logLevel
@@ -224,6 +226,10 @@ export function loadConfig(env = process.env) {
         issues.push(
           `API_CORS_ORIGINS entry #${index + 1} must be an http(s) origin (scheme://host[:port], no path, no wildcard).`,
         );
+      } else if (isProduction && !origin.startsWith('https://')) {
+        issues.push(
+          `API_CORS_ORIGINS entry #${index + 1} must use https:// when NODE_ENV=production.`,
+        );
       } else {
         parsed.push(origin);
       }
@@ -254,6 +260,9 @@ export function loadConfig(env = process.env) {
       issues.push('DATABASE_URL must be a valid postgres:// URL.');
     }
   }
+  if (rawDb === undefined && isProduction) {
+    issues.push('DATABASE_URL is required when NODE_ENV=production.');
+  }
   const databasePool = {
     max: readInt(env, 'DB_POOL_MAX', 5, 1, 20, issues),
     connectionTimeoutMs: readInt(env, 'DB_CONNECTION_TIMEOUT_MS', 3000, 100, 30000, issues),
@@ -264,6 +273,7 @@ export function loadConfig(env = process.env) {
   let mlServiceUrl = null;
   const rawMl = read(env, 'ML_SERVICE_URL');
   if (rawMl !== undefined) mlServiceUrl = parseHttpBaseUrl(rawMl, 'ML_SERVICE_URL', issues);
+  else if (isProduction) issues.push('ML_SERVICE_URL is required when NODE_ENV=production.');
   const mlServiceTimeoutMs = readInt(env, 'ML_SERVICE_TIMEOUT_MS', 5000, 100, 60000, issues);
   const rateLimitEnabled = readBool(env, 'RATE_LIMIT_ENABLED', true, issues);
   if (!rateLimitEnabled && isProduction) {
@@ -281,6 +291,10 @@ export function loadConfig(env = process.env) {
     authFailures: readInt(env, 'RATE_LIMIT_AUTH_FAILURES_PER_10_MIN', 60, 5, 100000, issues),
     authFailureWindowMs: 600_000,
   };
+  const rawTrustProxy = read(env, 'API_TRUST_PROXY');
+  if (rawTrustProxy === undefined && isProduction) {
+    issues.push('API_TRUST_PROXY must be explicitly configured (0-3) when NODE_ENV=production.');
+  }
   const trustProxy = readInt(env, 'API_TRUST_PROXY', 0, 0, 3, issues);
   let firebaseProjectId = null;
   const rawProject = read(env, 'FIREBASE_PROJECT_ID');
@@ -290,6 +304,21 @@ export function loadConfig(env = process.env) {
       issues.push(
         'FIREBASE_PROJECT_ID must be a Firebase project id (6-30 lower-case letters, digits, hyphens).',
       );
+  } else if (isProduction) {
+    issues.push('FIREBASE_PROJECT_ID is required when NODE_ENV=production.');
+  }
+  let internalHealthToken = null;
+  const rawInternalToken = read(env, 'INTERNAL_HEALTH_TOKEN');
+  if (rawInternalToken !== undefined) {
+    if (rawInternalToken.length < 24) {
+      issues.push('INTERNAL_HEALTH_TOKEN must be at least 24 characters long.');
+    } else {
+      internalHealthToken = rawInternalToken;
+    }
+  } else if (isProduction) {
+    issues.push(
+      'INTERNAL_HEALTH_TOKEN is required when NODE_ENV=production to restrict /ready and /health/dependencies.',
+    );
   }
   const requestTimeoutMs = readInt(env, 'API_REQUEST_TIMEOUT_MS', 15000, 1000, 120000, issues);
   // Logging
@@ -314,6 +343,7 @@ export function loadConfig(env = process.env) {
     rateLimit,
     trustProxy,
     firebaseProjectId,
+    internalHealthToken,
     requestTimeoutMs,
     bodyLimit: '100kb',
     logLevel,

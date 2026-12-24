@@ -34,6 +34,7 @@ export function testConfig(overrides = {}) {
     },
     trustProxy: 0,
     firebaseProjectId: null,
+    internalHealthToken: null,
     requestTimeoutMs: 15000,
     bodyLimit: '100kb',
     logLevel: 'silent',

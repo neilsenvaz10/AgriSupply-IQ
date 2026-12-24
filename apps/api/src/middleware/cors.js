@@ -28,7 +28,7 @@ export function corsAllowlist(allowedOrigins) {
     origin: (origin, callback) => {
       callback(null, origin !== undefined && allowed.has(origin));
     },
-    methods: ['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'],
+    methods: ['GET', 'HEAD', 'OPTIONS', 'PUT'],
     allowedHeaders: ['Content-Type', 'Accept', 'Authorization', 'X-Request-Id'],
     exposedHeaders: ['X-Request-Id', 'Retry-After', 'RateLimit', 'RateLimit-Policy'],
     credentials: false,

@@ -224,9 +224,30 @@ jobs:
           DB_APP_PASSWORD=ci_placeholder_not_a_secret
           EOF
           docker compose --env-file "$RUNNER_TEMP/ci.env" config --quiet
+      - name: Validate compose.prod.yaml with throwaway placeholder values
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/ci-prod.env" <<'EOF'
+          API_CORS_ORIGINS=https://ci.example.invalid
+          API_TRUST_PROXY=1
+          DATABASE_URL=postgresql://fasalytics_app:ci_placeholder_not_a_secret@db.ci.invalid:5432/fasalytics?sslmode=require
+          FIREBASE_PROJECT_ID=fasalytics-ci-placeholder
+          INTERNAL_HEALTH_TOKEN=ci-placeholder-probe-token-0123456789
+          EOF
+          docker compose --env-file "$RUNNER_TEMP/ci-prod.env" -f compose.prod.yaml config --quiet
       - name: Build the application images (nothing is pushed)
         run: |
           set -eu
           docker build --pull=false -t fasalytics-web:ci apps/web
           docker build --pull=false -t fasalytics-api:ci apps/api
           docker build --pull=false -t fasalytics-intelligence:ci services/intelligence
+      - name: Build the production images (nothing is pushed)
+        run: |
+          set -eu
+          docker build --pull=false -f apps/api/Dockerfile.prod -t fasalytics-api:ci-prod apps/api
+          docker build --pull=false -f apps/web/Dockerfile.prod \
+            --build-arg VITE_API_BASE_URL=https://api.ci.invalid \
+            --build-arg VITE_FIREBASE_API_KEY=ci-placeholder-public-key \
+            --build-arg VITE_FIREBASE_AUTH_DOMAIN=ci.firebaseapp.com \
+            --build-arg VITE_FIREBASE_PROJECT_ID=fasalytics-ci-placeholder \
+            -t fasalytics-web:ci-prod apps/web

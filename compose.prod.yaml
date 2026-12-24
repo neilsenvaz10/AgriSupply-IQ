@@ -1,0 +1,95 @@
+# FASALYTICS Production Docker Compose reference (for single-VPS / self-hosted deployments).
+# NOT used by local development (`compose.yaml` remains the dev stack).
+#
+# Prerequisites:
+#   - Managed PostgreSQL 17 with TLS (?sslmode=require) and roles provisioned via
+#     database/scripts/provision-managed-roles.sql.
+#   - HTTPS reverse proxy (e.g. Caddy, Nginx, or PaaS LB) terminating TLS in front of `api` (and `web`
+#     if self-hosted instead of Cloudflare Pages).
+#   - All secrets injected from an external secret store or protected env file (never committed).
+#   - Validate syntax only: `docker compose -f compose.prod.yaml config --quiet` (with required env vars).
+
+x-prod-hardening: &prod-hardening
+  init: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+  read_only: true
+  tmpfs:
+    - /tmp
+
+name: fasalytics-prod
+
+services:
+  intelligence:
+    <<: *prod-hardening
+    build:
+      context: ./services/intelligence
+    image: fasalytics-intelligence:prod
+    environment:
+      APP_ENV: production
+      ML_SERVICE_HOST: 0.0.0.0
+      ML_SERVICE_PORT: "8000"
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    expose:
+      - "8000"
+    networks:
+      - internal
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  api:
+    <<: *prod-hardening
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.prod
+    image: fasalytics-api:prod
+    environment:
+      NODE_ENV: production
+      API_HOST: 0.0.0.0
+      API_PORT: "4000"
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:?set HTTPS origin(s), e.g. https://fasalytics.in}
+      API_TRUST_PROXY: ${API_TRUST_PROXY:?set exact reverse-proxy hop count, e.g. 1}
+      DATABASE_URL: ${DATABASE_URL:?set fasalytics_app TLS URL with sslmode=require}
+      ML_SERVICE_URL: http://intelligence:8000
+      ML_SERVICE_TIMEOUT_MS: ${ML_SERVICE_TIMEOUT_MS:-5000}
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?set production Firebase project id}
+      INTERNAL_HEALTH_TOKEN: ${INTERNAL_HEALTH_TOKEN:?set random >=24-char token for /ready and /health/dependencies}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      # Loopback only: reverse proxy on host forwards external HTTPS traffic here.
+      - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
+    networks:
+      - internal
+      - egress
+    depends_on:
+      intelligence:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  # Intelligence stays on this isolated internal network with zero external internet access.
+  internal:
+    driver: bridge
+    internal: true
+  # API needs outbound TLS for managed PostgreSQL and Firebase public-key verification.
+  egress:
+    driver: bridge

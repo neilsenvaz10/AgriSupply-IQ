@@ -15,6 +15,16 @@ function issuesFor(env) {
   return [];
 }
 
+const VALID_PROD_ENV = {
+  NODE_ENV: 'production',
+  API_CORS_ORIGINS: 'https://app.example.org, https://admin.example.org/',
+  API_TRUST_PROXY: '1',
+  DATABASE_URL: 'postgresql://fasalytics_app:placeholder@db:5432/app?sslmode=require',
+  ML_SERVICE_URL: 'http://ml:8000/',
+  FIREBASE_PROJECT_ID: 'fasalytics-prod-1',
+  INTERNAL_HEALTH_TOKEN: 'unit-test-internal-probe-token-012345',
+};
+
 describe('loadConfig', () => {
   it('applies safe defaults and does not require any dependency', () => {
     const config = loadConfig({});
@@ -38,20 +48,20 @@ describe('loadConfig', () => {
   });
   it('reads and normalises a full valid configuration', () => {
     const config = loadConfig({
-      NODE_ENV: 'production',
+      ...VALID_PROD_ENV,
       API_PORT: '8080',
       API_HOST: '0.0.0.0',
-      API_CORS_ORIGINS: 'https://app.example.org, https://admin.example.org/',
-      DATABASE_URL: 'postgresql://u:p@db:5432/app',
-      ML_SERVICE_URL: 'http://ml:8000/',
       ML_SERVICE_TIMEOUT_MS: '2500',
     });
     expect(config).toMatchObject({
       nodeEnv: 'production',
       port: 8080,
       host: '0.0.0.0',
+      trustProxy: 1,
       mlServiceUrl: 'http://ml:8000',
       mlServiceTimeoutMs: 2500,
+      firebaseProjectId: 'fasalytics-prod-1',
+      internalHealthToken: VALID_PROD_ENV.INTERNAL_HEALTH_TOKEN,
     });
     expect(config.corsOrigins).toEqual(['https://app.example.org', 'https://admin.example.org']);
   });
@@ -75,15 +85,37 @@ describe('loadConfig', () => {
   ])('rejects API_CORS_ORIGINS entry %s', (value) => {
     expect(issuesFor({ API_CORS_ORIGINS: value }).join(' ')).toMatch(/API_CORS_ORIGINS/);
   });
-  it('requires explicit CORS origins in production', () => {
-    expect(issuesFor({ NODE_ENV: 'production' }).join(' ')).toMatch(/API_CORS_ORIGINS is required/);
+  it('requires explicit HTTPS CORS origins, dependencies, trust proxy, Firebase id, and probe token in production', () => {
+    const issues = issuesFor({ NODE_ENV: 'production' }).join(' ');
+    expect(issues).toMatch(/API_CORS_ORIGINS is required/);
+    expect(issues).toMatch(/DATABASE_URL is required/);
+    expect(issues).toMatch(/ML_SERVICE_URL is required/);
+    expect(issues).toMatch(/API_TRUST_PROXY must be explicitly configured/);
+    expect(issues).toMatch(/FIREBASE_PROJECT_ID is required/);
+    expect(issues).toMatch(/INTERNAL_HEALTH_TOKEN is required/);
+  });
+  it('rejects non-HTTPS CORS origins in production', () => {
+    const issues = issuesFor({
+      ...VALID_PROD_ENV,
+      API_CORS_ORIGINS: 'http://localhost:5173',
+    });
+    expect(issues.join(' ')).toMatch(/must use https:\/\/ when NODE_ENV=production/);
+  });
+  it('rejects short INTERNAL_HEALTH_TOKEN without echoing its value', () => {
+    const shortSecret = 'too-short-secret';
+    const issues = issuesFor({
+      ...VALID_PROD_ENV,
+      INTERNAL_HEALTH_TOKEN: shortSecret,
+    });
+    expect(issues.join(' ')).toMatch(/INTERNAL_HEALTH_TOKEN must be at least 24 characters/);
+    expect(issues.join(' ')).not.toContain(shortSecret);
   });
   it('does not add loopback twins in production', () => {
     const config = loadConfig({
-      NODE_ENV: 'production',
-      API_CORS_ORIGINS: 'http://localhost:5173',
+      ...VALID_PROD_ENV,
+      API_CORS_ORIGINS: 'https://localhost:5173',
     });
-    expect(config.corsOrigins).toEqual(['http://localhost:5173']);
+    expect(config.corsOrigins).toEqual(['https://localhost:5173']);
   });
   it('rejects wrong-scheme or credential-bearing dependency URLs', () => {
     expect(issuesFor({ DATABASE_URL: 'mysql://u:p@h/db' }).join(' ')).toMatch(/DATABASE_URL/);
@@ -197,8 +229,7 @@ describe('rate limits and proxy trust (Milestone 13.3)', () => {
   it('may be switched off in development and test, never in production', () => {
     expect(loadConfig({ RATE_LIMIT_ENABLED: 'false' }).rateLimit.enabled).toBe(false);
     const issues = issuesFor({
-      NODE_ENV: 'production',
-      API_CORS_ORIGINS: 'https://app.example.org',
+      ...VALID_PROD_ENV,
       RATE_LIMIT_ENABLED: 'false',
     });
     expect(issues).toContain('RATE_LIMIT_ENABLED=false is not allowed when NODE_ENV=production.');

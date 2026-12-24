@@ -181,3 +181,39 @@ describe('GET /ready (readiness)', () => {
     expect(res.headers['allow']).toMatch(/GET/);
   });
 });
+
+describe('internal probe protection (INTERNAL_HEALTH_TOKEN)', () => {
+  const TOKEN = 'prod-internal-probe-secret-token-123456';
+
+  it('blocks unauthenticated or wrong-token requests to /ready and /health/dependencies while keeping /health public', async () => {
+    const { app } = build({ internalHealthToken: TOKEN });
+
+    // Public liveness stays open with no token.
+    const liveness = await request(app).get('/health');
+    expect(liveness.status).toBe(200);
+    expect(liveness.body.status).toBe('ok');
+
+    // Operational probes fail closed without the matching token.
+    for (const path of ['/ready', '/health/dependencies']) {
+      const missing = await request(app).get(path);
+      expect(missing.status).toBe(403);
+      expect(missing.headers['cache-control']).toBe('no-store');
+      expect(missing.body.error.code).toBe('FORBIDDEN');
+      expect(JSON.stringify(missing.body)).not.toContain(TOKEN);
+
+      const wrong = await request(app)
+        .get(path)
+        .set('X-Internal-Probe-Token', 'wrong-token-value-1234567890');
+      expect(wrong.status).toBe(403);
+      expect(JSON.stringify(wrong.body)).not.toContain(TOKEN);
+
+      // Valid X-Internal-Probe-Token works.
+      const viaHeader = await request(app).get(path).set('X-Internal-Probe-Token', TOKEN);
+      expect(viaHeader.status).toBe(200);
+
+      // Valid Authorization: Bearer <token> works.
+      const viaBearer = await request(app).get(path).set('Authorization', `Bearer ${TOKEN}`);
+      expect(viaBearer.status).toBe(200);
+    }
+  });
+});
