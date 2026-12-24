@@ -1870,11 +1870,11 @@
             "name": "limit",
             "in": "query",
             "required": false,
-            "description": "Page size (1-100, default 24).",
+            "description": "Page size (1-24, default 24). Capped at 24 so on-demand backtest verification stays within request timeouts.",
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100,
+              "maximum": 24,
               "default": 24
             }
           },

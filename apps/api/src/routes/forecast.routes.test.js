@@ -700,19 +700,70 @@ describe('GET /api/v1/forecasts/eligible-markets', () => {
     ['bad commodity_id', 'commodity_id=potato'],
     ['bad state_id', 'state_id=wb'],
     ['bad district_id', 'district_id=hooghly'],
-    ['limit above 100', 'limit=101'],
+    ['limit above 24', 'limit=25'],
+    ['limit 100 rejected', 'limit=100'],
     ['limit zero', 'limit=0'],
+    ['negative limit', 'limit=-1'],
+    ['non-numeric limit', 'limit=abc'],
+    ['decimal limit', 'limit=1.5'],
+    ['empty limit', 'limit='],
     ['short cursor', `cursor=${Buffer.from('["a"]').toString('base64url')}`],
     ['unknown param', 'foo=bar'],
   ])('rejects invalid query (%s) with 400 INVALID_PARAMETER', async (_label, query) => {
     const fake = makeCandidatesPool();
+    const fetchImpl = vi.fn();
     const app = createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
       pool: fake.pool,
+      fetchImpl: /** @type {any} */ (fetchImpl),
     });
     const res = await request(app).get(`/api/v1/forecasts/eligible-markets?${query}`);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_PARAMETER');
     expect(validate({ $ref: '#/components/schemas/ErrorResponse' }, res.body)).toEqual([]);
+    // Must reject before hitting PostgreSQL or the Python forecasting service.
+    expect(fake.queries).toHaveLength(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('defaults limit to 24 and accepts limit=12 and limit=24 while keeping Potato, Onion and Wheat eligible', async () => {
+    for (const [commodityName, commodityId] of [
+      ['Potato', COMMODITY_ID],
+      ['Onion', ONION_ID],
+      ['Wheat', '00000000-0000-4000-8000-000000000053'],
+    ]) {
+      const fake = makeCandidatesPool({ commodity: { id: commodityId, name: commodityName } });
+      const fetchImpl = vi.fn(async (_url, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}'));
+        const avail = makeAvailableMlResponse();
+        avail.commodity = { id: commodityId, name: commodityName };
+        avail.market = body.market;
+        return new Response(JSON.stringify(avail), { status: 200 });
+      });
+      const app = createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+        pool: fake.pool,
+        fetchImpl: /** @type {any} */ (fetchImpl),
+      });
+
+      const defRes = await request(app).get(
+        `/api/v1/forecasts/eligible-markets?commodity_id=${commodityId}`,
+      );
+      expect(defRes.status).toBe(200);
+      expect(defRes.body.pagination.limit).toBe(24);
+      expect(defRes.body.data.length).toBeGreaterThan(0);
+      expect(validate(eligibleResponseSchema('200'), defRes.body)).toEqual([]);
+
+      const r12 = await request(app).get(
+        `/api/v1/forecasts/eligible-markets?commodity_id=${commodityId}&limit=12`,
+      );
+      expect(r12.status).toBe(200);
+      expect(r12.body.pagination.limit).toBe(12);
+
+      const r24 = await request(app).get(
+        `/api/v1/forecasts/eligible-markets?commodity_id=${commodityId}&limit=24`,
+      );
+      expect(r24.status).toBe(200);
+      expect(r24.body.pagination.limit).toBe(24);
+    }
   });
 
   it('rejects non-GET and returns 503 safely when ML_SERVICE_URL is unconfigured or fails', async () => {

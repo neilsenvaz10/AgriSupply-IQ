@@ -33,6 +33,8 @@ const DEFAULT_HORIZONS = [1, 3, 7];
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CANDIDATE_QUERY_TIMEOUT_MS = 20_000;
 const VERIFY_CONCURRENCY = 6;
+const ELIGIBLE_MARKETS_MAX_LIMIT = 24;
+const ELIGIBLE_MARKETS_DEFAULT_LIMIT = 24;
 // Commodities with enough continuous daily mandi history to be forecast. The intelligence service
 // holds the same list (SUPPORTED_COMMODITIES) and re-checks it; per-market eligibility, backtests and
 // interval calibration are still evaluated for every request.
@@ -254,7 +256,11 @@ export function createForecastRouter(pool, options = {}) {
         state_id: rule.uuid(),
         district_id: rule.uuid(),
         q: rule.text(80),
-        limit: rule.int({ min: 1, max: 100, default: 24 }),
+        limit: rule.int({
+          min: 1,
+          max: ELIGIBLE_MARKETS_MAX_LIMIT,
+          default: ELIGIBLE_MARKETS_DEFAULT_LIMIT,
+        }),
         cursor: rule.cursor(),
       });
       if (p['cursor'] && p['cursor'].length !== 3) {
