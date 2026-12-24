@@ -28,6 +28,108 @@ const tag = randomUUID().slice(0, 8);
 /** @type {import('../database/pool.js').DatabasePool} */ let database;
 /** @type {Record<string, string>} */ const ids = {};
 /** @type {string[]} */ const observationIds = [];
+/** @type {string[]} */ const extraMarketIds = [];
+
+/**
+ * Deletes rows created by this test suite in strict FK-safe order.
+ * The shared canonical `'Potato'` commodity row may be concurrently referenced by sibling
+ * disposable suites (e.g. `representativePrice.disposable.integration.test.js`), so we only
+ * delete `CREATED_POTATO` when no referencing rows remain across any FK table.
+ */
+async function cleanupForecastTestData() {
+  /** @type {unknown[]} */
+  const errors = [];
+  const runStep = async (fn) => {
+    try {
+      await fn();
+    } catch (err) {
+      errors.push(err);
+    }
+  };
+
+  if (observationIds.length > 0) {
+    const toDelete = [...observationIds];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM mandi_observations WHERE id = ANY($1::uuid[])`, [toDelete]);
+      observationIds.length = 0;
+    });
+  }
+  if (ids['run']) {
+    const runId = ids['run'];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM ingestion_runs WHERE id = $1`, [runId]);
+      delete ids['run'];
+    });
+  }
+  if (ids['file']) {
+    const fileId = ids['file'];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM source_files WHERE id = $1`, [fileId]);
+      delete ids['file'];
+    });
+  }
+  if (ids['source']) {
+    const sourceId = ids['source'];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM data_sources WHERE id = $1`, [sourceId]);
+      delete ids['source'];
+    });
+  }
+  if (ids['C_EMPTY']) {
+    const emptyId = ids['C_EMPTY'];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM commodities WHERE id = $1`, [emptyId]);
+      delete ids['C_EMPTY'];
+    });
+  }
+  if (ids['CREATED_POTATO']) {
+    const potatoId = ids['CREATED_POTATO'];
+    await runStep(async () => {
+      try {
+        await owner.query(
+          `DELETE FROM commodities
+            WHERE id = $1
+              AND NOT EXISTS (SELECT 1 FROM mandi_observations WHERE commodity_id = $1)
+              AND NOT EXISTS (SELECT 1 FROM state_observations WHERE commodity_id = $1)
+              AND NOT EXISTS (SELECT 1 FROM national_monthly_prices WHERE commodity_id = $1)
+              AND NOT EXISTS (SELECT 1 FROM wpi_series WHERE commodity_id = $1)
+              AND NOT EXISTS (SELECT 1 FROM commodity_aliases WHERE commodity_id = $1)
+              AND NOT EXISTS (SELECT 1 FROM farmer_profile_commodity WHERE commodity_id = $1)`,
+          [potatoId],
+        );
+      } catch (err) {
+        // A sibling disposable test running concurrently against the same database may have
+        // inserted a row referencing the shared canonical 'Potato' row between NOT EXISTS and DELETE.
+        if (/** @type {{ code?: string }} */ (err)?.code !== '23503') throw err;
+      }
+      delete ids['CREATED_POTATO'];
+    });
+  }
+  if (extraMarketIds.length > 0) {
+    const toDelete = [...extraMarketIds];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM markets WHERE id = ANY($1::uuid[])`, [toDelete]);
+      extraMarketIds.length = 0;
+    });
+  }
+  if (ids['M1']) {
+    const m1 = ids['M1'];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM markets WHERE id = $1`, [m1]);
+      delete ids['M1'];
+    });
+  }
+  if (ids['S1']) {
+    const s1 = ids['S1'];
+    await runStep(async () => {
+      await owner.query(`DELETE FROM states WHERE id = $1`, [s1]);
+      delete ids['S1'];
+    });
+  }
+  if (errors.length > 0) {
+    throw errors[0];
+  }
+}
 
 async function seedMandiRow(
   /** @type {string} */ commodityId,
@@ -133,23 +235,12 @@ describe.runIf(guard.ok)(
     });
 
     afterAll(async () => {
-      if (observationIds.length > 0) {
-        await owner.query(`DELETE FROM mandi_observations WHERE id = ANY($1::uuid[])`, [
-          observationIds,
-        ]);
+      try {
+        await cleanupForecastTestData();
+      } finally {
+        await database?.close();
+        await owner?.end();
       }
-      if (ids['run']) await owner.query(`DELETE FROM ingestion_runs WHERE id = $1`, [ids['run']]);
-      if (ids['file']) await owner.query(`DELETE FROM source_files WHERE id = $1`, [ids['file']]);
-      if (ids['source'])
-        await owner.query(`DELETE FROM data_sources WHERE id = $1`, [ids['source']]);
-      if (ids['C_EMPTY'])
-        await owner.query(`DELETE FROM commodities WHERE id = $1`, [ids['C_EMPTY']]);
-      if (ids['CREATED_POTATO'])
-        await owner.query(`DELETE FROM commodities WHERE id = $1`, [ids['CREATED_POTATO']]);
-      if (ids['M1']) await owner.query(`DELETE FROM markets WHERE id = $1`, [ids['M1']]);
-      if (ids['S1']) await owner.query(`DELETE FROM states WHERE id = $1`, [ids['S1']]);
-      await database.close();
-      await owner.end();
     });
 
     it('reads real PostgreSQL observations with as_of_date cutoff and forwards them to Python', async () => {
@@ -264,89 +355,106 @@ describe.runIf(guard.ok)(
           [ids['S1'], `Pothencode Synth ${tag}`, `pothencode-${tag}`],
         )
       ).rows[0].id;
+      extraMarketIds.push(mBad);
       const mOk = (
         await owner.query(
           `INSERT INTO markets (state_id, name, disambiguator, status) VALUES ($1, $2, $3, 'unverified') RETURNING id`,
           [ids['S1'], `Valid Synth ${tag}`, `valid-${tag}`],
         )
       ).rows[0].id;
-      const badRows = [];
-      const okRows = [];
-      const startMs = Date.parse('2024-01-01T00:00:00Z');
-      // 400 out-of-bounds days (>15,000) + 220 in-bounds days = 620 positive days, only 220 plausible (<365)
-      for (let i = 0; i < 620; i += 1) {
-        const iso = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
-        const modal = i < 400 ? 25000 : 4000;
-        badRows.push([
-          ids['C_POTATO'],
-          mBad,
-          iso,
-          modal - 100,
-          modal + 100,
-          modal,
-          ids['source'],
-          ids['file'],
-          ids['run'],
-          10000 + i,
-          `poth-bad-${tag}-${i}`,
-          sha(`poth-bad-fp-${tag}-${i}`),
-        ]);
-      }
-      // Control market: 370 consecutive plausible days -> eligible
-      for (let i = 0; i < 370; i += 1) {
-        const iso = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
-        okRows.push([
-          ids['C_POTATO'],
-          mOk,
-          iso,
-          1400,
-          1600,
-          1500,
-          ids['source'],
-          ids['file'],
-          ids['run'],
-          20000 + i,
-          `poth-ok-${tag}-${i}`,
-          sha(`poth-ok-fp-${tag}-${i}`),
-        ]);
-      }
-      const bulkInsert = async (tuples) => {
-        const cols = 12;
-        const placeholders = tuples
-          .map((_, r) => {
-            const base = r * cols;
-            return `($${base + 1}, $${base + 2}, $${base + 3}::date, $${base + 4}, $${base + 5}, $${base + 6}, true, 'INR', 'quintal', 'assumed_from_documentation', $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, 'Synth State', 'Synth District', 'Synth Market', 'Potato', $${base + 11}, $${base + 12})`;
-          })
-          .join(', ');
-        const inserted = await owner.query(
-          `INSERT INTO mandi_observations (
-             commodity_id, market_id, observed_date, min_price, max_price, modal_price,
-             is_historical_snapshot, price_currency, price_unit, unit_basis,
-             source_id, source_file_id, ingestion_run_id, source_row_number,
-             source_state_label, source_district_label, source_market_label, source_commodity_label,
-             source_record_key, record_fingerprint
-           ) VALUES ${placeholders} RETURNING id`,
-          tuples.flat(),
-        );
-        for (const row of inserted.rows) observationIds.push(row.id);
-      };
-      await bulkInsert(badRows);
-      await bulkInsert(okRows);
-
-      const client = await owner.connect();
+      extraMarketIds.push(mOk);
+      /** @type {string[]} */
+      const bulkObsIds = [];
       try {
-        const cands = await listForecastCandidateMarkets(client, ids['C_POTATO']);
-        const candIds = new Set(cands.map((c) => c.market.id));
-        expect(candIds.has(mBad)).toBe(false);
-        expect(candIds.has(mOk)).toBe(true);
+        const badRows = [];
+        const okRows = [];
+        const startMs = Date.parse('2024-01-01T00:00:00Z');
+        // 400 out-of-bounds days (>15,000) + 220 in-bounds days = 620 positive days, only 220 plausible (<365)
+        for (let i = 0; i < 620; i += 1) {
+          const iso = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
+          const modal = i < 400 ? 25000 : 4000;
+          badRows.push([
+            ids['C_POTATO'],
+            mBad,
+            iso,
+            modal - 100,
+            modal + 100,
+            modal,
+            ids['source'],
+            ids['file'],
+            ids['run'],
+            10000 + i,
+            `poth-bad-${tag}-${i}`,
+            sha(`poth-bad-fp-${tag}-${i}`),
+          ]);
+        }
+        // Control market: 370 consecutive plausible days -> eligible
+        for (let i = 0; i < 370; i += 1) {
+          const iso = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
+          okRows.push([
+            ids['C_POTATO'],
+            mOk,
+            iso,
+            1400,
+            1600,
+            1500,
+            ids['source'],
+            ids['file'],
+            ids['run'],
+            20000 + i,
+            `poth-ok-${tag}-${i}`,
+            sha(`poth-ok-fp-${tag}-${i}`),
+          ]);
+        }
+        const bulkInsert = async (tuples) => {
+          const cols = 12;
+          const placeholders = tuples
+            .map((_, r) => {
+              const base = r * cols;
+              return `($${base + 1}, $${base + 2}, $${base + 3}::date, $${base + 4}, $${base + 5}, $${base + 6}, true, 'INR', 'quintal', 'assumed_from_documentation', $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, 'Synth State', 'Synth District', 'Synth Market', 'Potato', $${base + 11}, $${base + 12})`;
+            })
+            .join(', ');
+          const inserted = await owner.query(
+            `INSERT INTO mandi_observations (
+               commodity_id, market_id, observed_date, min_price, max_price, modal_price,
+               is_historical_snapshot, price_currency, price_unit, unit_basis,
+               source_id, source_file_id, ingestion_run_id, source_row_number,
+               source_state_label, source_district_label, source_market_label, source_commodity_label,
+               source_record_key, record_fingerprint
+             ) VALUES ${placeholders} RETURNING id`,
+            tuples.flat(),
+          );
+          for (const row of inserted.rows) {
+            bulkObsIds.push(row.id);
+            observationIds.push(row.id);
+          }
+        };
+        await bulkInsert(badRows);
+        await bulkInsert(okRows);
+
+        const client = await owner.connect();
+        try {
+          const cands = await listForecastCandidateMarkets(client, ids['C_POTATO']);
+          const candIds = new Set(cands.map((c) => c.market.id));
+          expect(candIds.has(mBad)).toBe(false);
+          expect(candIds.has(mOk)).toBe(true);
+        } finally {
+          client.release();
+        }
       } finally {
-        client.release();
-        await owner.query(`DELETE FROM mandi_observations WHERE market_id = ANY($1::uuid[])`, [
-          [mBad, mOk],
-        ]);
+        if (bulkObsIds.length > 0) {
+          const obsSet = new Set(bulkObsIds);
+          await owner.query(`DELETE FROM mandi_observations WHERE id = ANY($1::uuid[])`, [
+            bulkObsIds,
+          ]);
+          for (let i = observationIds.length - 1; i >= 0; i -= 1) {
+            if (obsSet.has(observationIds[i])) observationIds.splice(i, 1);
+          }
+        }
+        const mktSet = new Set([mBad, mOk]);
         await owner.query(`DELETE FROM markets WHERE id = ANY($1::uuid[])`, [[mBad, mOk]]);
-        for (let i = observationIds.length - 1; i >= 0; i -= 1) {
-          if (i >= 3) observationIds.splice(i, 1);
+        for (let i = extraMarketIds.length - 1; i >= 0; i -= 1) {
+          if (mktSet.has(extraMarketIds[i])) extraMarketIds.splice(i, 1);
         }
       }
     });
