@@ -1101,11 +1101,11 @@ describe('historical data integrity across the integrated pages', () => {
     }
   });
 
-  it('keeps the data-free pages free of API calls and fabricated figures', async () => {
+  it('keeps the AI Copilot preview free of personal API calls and fabricated figures on load', async () => {
     const fetchImpl = mockFetch(healthyHandlers());
-    renderApp('/allocate', { fetchImpl });
+    renderApp('/assistant', { fetchImpl });
     await screen.findByRole('main');
-    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(fetchImpl.mock.calls.filter(([u]) => String(u).includes('/api/v1/me'))).toHaveLength(0);
     expect(screen.getByRole('main').textContent).not.toMatch(/₹\s?\d/);
   });
 });

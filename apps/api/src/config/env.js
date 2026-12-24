@@ -59,6 +59,7 @@
  * @property {number} windowMs Window of the per-minute limits.
  * @property {number} public All `/api/v1` requests per client address.
  * @property {number} forecast Forecast requests (database plus intelligence service) per client address.
+ * @property {number} copilot Copilot `/api/v1/copilot/ask` requests per client address.
  * @property {number} probes `/ready` and `/health/dependencies` per client address (liveness `/health` is never limited).
  * @property {number} profileIp `/api/v1/me` requests per client address, before authentication.
  * @property {number} profileRead `GET /api/v1/me` per signed-in farmer.
@@ -284,6 +285,7 @@ export function loadConfig(env = process.env) {
     windowMs: 60_000,
     public: readInt(env, 'RATE_LIMIT_PUBLIC_PER_MINUTE', 300, 10, 100000, issues),
     forecast: readInt(env, 'RATE_LIMIT_FORECAST_PER_MINUTE', 60, 5, 100000, issues),
+    copilot: readInt(env, 'RATE_LIMIT_COPILOT_PER_MINUTE', 30, 5, 100000, issues),
     probes: readInt(env, 'RATE_LIMIT_PROBES_PER_MINUTE', 120, 10, 100000, issues),
     profileIp: readInt(env, 'RATE_LIMIT_PROFILE_IP_PER_MINUTE', 120, 10, 100000, issues),
     profileRead: readInt(env, 'RATE_LIMIT_PROFILE_READ_PER_MINUTE', 120, 10, 100000, issues),

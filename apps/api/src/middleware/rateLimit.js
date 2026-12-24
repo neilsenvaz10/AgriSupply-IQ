@@ -37,6 +37,7 @@ export function createRateLimiters(config, logger) {
     return {
       publicApi: NOOP,
       forecast: NOOP,
+      copilot: NOOP,
       probes: NOOP,
       profileIp: NOOP,
       authFailures: NOOP,
@@ -92,6 +93,7 @@ export function createRateLimiters(config, logger) {
   return {
     publicApi: limiter('public', settings.public),
     forecast: limiter('forecast', settings.forecast),
+    copilot: limiter('copilot', settings.copilot),
     probes: limiter('probes', settings.probes),
     profileIp: limiter('profile-ip', settings.profileIp),
     authFailures: limiter('auth-failures', settings.authFailures, {

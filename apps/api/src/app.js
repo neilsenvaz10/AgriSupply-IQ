@@ -15,6 +15,8 @@ import { silentLogger } from './utils/logger.js';
 
 /** Largest body `PUT /api/v1/me` accepts (a profile is well under 2 KB). */
 export const PROFILE_BODY_LIMIT = '8kb';
+/** Largest body `POST /api/v1/copilot/ask` accepts (question <= 300 chars plus optional UUIDs). */
+export const COPILOT_BODY_LIMIT = '4kb';
 
 /**
  * @typedef {object} AppDependencies
@@ -60,6 +62,7 @@ export function createApp(config, deps = {}) {
   app.use(requestTimeout(config.requestTimeoutMs));
   // The personal endpoint takes a few hundred bytes: refuse anything larger before the general parser sees it.
   app.use('/api/v1/me', express.json({ limit: PROFILE_BODY_LIMIT }));
+  app.use('/api/v1/copilot', express.json({ limit: COPILOT_BODY_LIMIT }));
   app.use(express.json({ limit: config.bodyLimit }));
   app.use(express.urlencoded({ extended: false, limit: config.bodyLimit }));
   const probe = {

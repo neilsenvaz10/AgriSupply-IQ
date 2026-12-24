@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { methodNotAllowed } from '../middleware/methodNotAllowed.js';
+import { createCopilotRouter } from './copilot.routes.js';
 import { createForecastRouter } from './forecast.routes.js';
 import { createMarketRouter } from './market.routes.js';
 import { createMeRouter } from './me.routes.js';
@@ -28,6 +29,8 @@ export function createV1Router(pool, options = {}) {
   router.use(createMarketRouter(pool));
   if (options.limiters) router.use('/forecasts', options.limiters.forecast);
   router.use(createForecastRouter(pool, options));
+  if (options.limiters) router.use('/copilot', options.limiters.copilot);
+  router.use(createCopilotRouter(pool, options));
   router.use(
     createMeRouter(pool, {
       ...(options.verifyToken ? { verifyToken: options.verifyToken } : {}),

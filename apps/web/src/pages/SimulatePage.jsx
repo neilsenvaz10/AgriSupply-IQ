@@ -9,9 +9,11 @@ import {
   InfoBanner,
   PageHeader,
   PreviewBadge,
+  SkeletonCard,
   UnavailableAction,
 } from '../components/ui/primitives';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useAuth } from '../services/auth/context';
 import {
   useCommodityCatalogue,
   useDistricts,
@@ -26,7 +28,9 @@ import {
   MAX_STORAGE_LOSS_PCT,
   MIN_PRICE_SHIFT_PCT,
   MIN_STORAGE_LOSS_PCT,
+  STALE_OBSERVATION_DAYS,
   buildForecastScenarios,
+  computeObservedAgeDays,
   simulateWhatIf,
 } from '../services/agri/whatIfSimulator';
 import { isForecastCommodity } from '../services/agri/forecastCommodities';
@@ -57,7 +61,12 @@ const formatInr2 = (/** @type {number} */ value) =>
  */
 export function SimulatePage() {
   useDocumentTitle('What-if simulator');
+  const { status: authStatus, sessionEpoch = 0 } = useAuth();
+  // Remount local edits on every sign-in / sign-out / account switch so no state ever leaks across accounts.
+  return <SimulatePageInner key={`${authStatus}:${sessionEpoch}`} />;
+}
 
+function SimulatePageInner() {
   const profileQuery = useOptionalProfile();
   const profile = profileQuery.status === 'ready' ? profileQuery.profile : null;
 
@@ -144,6 +153,8 @@ export function SimulatePage() {
     latestActual && Number.isFinite(Number(latestActual.modal_price))
       ? Number(latestActual.modal_price)
       : null;
+  const observedAgeDays = computeObservedAgeDays(latestActual?.observed_date);
+  const isStaleObserved = observedAgeDays !== null && observedAgeDays > STALE_OBSERVATION_DAYS;
 
   const forecastScenarios = useMemo(
     () => (forecastSupported ? buildForecastScenarios(forecastResult) : []),
@@ -350,9 +361,9 @@ export function SimulatePage() {
                 Forecast-ready {selectedCommodity?.name} mandis (quick pick)
               </span>
               {eligibleQuery.status === 'loading' ? (
-                <p className="font-label-sm text-label-sm text-on-surface-variant">
-                  Loading forecast-ready mandis…
-                </p>
+                <div aria-busy="true" aria-label="Loading forecast-ready mandis">
+                  <SkeletonCard lines={2} />
+                </div>
               ) : eligibleQuery.status === 'error' ? (
                 <div
                   role="alert"
@@ -435,9 +446,9 @@ export function SimulatePage() {
                 message="Pick a mandi above to load its latest verified historical daily median price."
               />
             ) : forecastQuery.status === 'loading' ? (
-              <p className="font-label-sm text-label-sm text-on-surface-variant">
-                Loading observed price and forecast eligibility…
-              </p>
+              <div aria-busy="true" aria-label="Loading observed price and forecast eligibility">
+                <SkeletonCard lines={4} />
+              </div>
             ) : forecastQuery.status === 'error' ? (
               <div
                 role="alert"
@@ -485,6 +496,18 @@ export function SimulatePage() {
                       INR/quintal daily median (not live)
                     </span>
                   </div>
+                  {isStaleObserved ? (
+                    <div
+                      role="status"
+                      className="mt-2 flex items-start gap-2 rounded-lg bg-tertiary-fixed/40 px-2.5 py-2 font-label-xs text-label-xs text-on-tertiary-fixed-variant"
+                    >
+                      <span className="font-bold">Older report ({observedAgeDays} days old):</span>
+                      <span>
+                        Latest observed price is from {formatDate(latestActual.observed_date)}.
+                        Current mandi prices may differ significantly.
+                      </span>
+                    </div>
+                  ) : null}
                   {forecastResult?.market ? (
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <DistrictLine

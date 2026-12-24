@@ -17,10 +17,11 @@ import { describeProfileError, profileApi } from './profile';
  *   save: (form: import('./profile').ProfileForm) => Promise<boolean> }}
  */
 export function useProfile({ enabled = true } = {}) {
-  const { status: authStatus, user, service } = useAuth();
+  const { status: authStatus, service, sessionEpoch = 0 } = useAuth();
   const client = useApiClient();
-  const sessionKey =
-    enabled && service ? `${authStatus}:${user?.maskedPhone ?? 'signed-in'}` : 'disabled';
+  // Key by auth status + monotonic session epoch (never by masked phone suffix or raw UID) so even
+  // two distinct accounts sharing the same last four digits never reuse cached profile state.
+  const sessionKey = enabled && service ? `${authStatus}:${sessionEpoch}` : 'disabled';
   const [state, setState] = useState(
     /** @type {{ sessionKey: string, attempt: number, status: 'unavailable' | 'loading' | 'ready' | 'error', profile: import('./profile').Profile | null, reason: string }} */ ({
       sessionKey: 'disabled',

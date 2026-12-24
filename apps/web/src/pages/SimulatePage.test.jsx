@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { mockFetch } from '../test/historicalFixtures';
 import { renderApp } from '../test/renderApp';
@@ -266,5 +266,268 @@ describe('SimulatePage (What-If Simulator MVP)', () => {
 
     expect((await screen.findAllByText(/₹1,500/)).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole('radio', { name: /\+7d point estimate/i })).toBeNull();
+  });
+
+  it('shows stale warning for observed reports older than 60 days and SkeletonCard while loading', async () => {
+    /** @type {() => void} */
+    let releaseForecast = () => {};
+    const pendingForecast = new Promise((resolve) => {
+      releaseForecast = () =>
+        resolve({
+          body: {
+            data: {
+              status: 'unavailable',
+              commodity: { id: POTATO_ID, name: 'Potato' },
+              market: {
+                id: M1,
+                name: 'Test Mandi',
+                verification_status: 'unverified',
+                district_status: 'resolved',
+                state: { id: STATE_ID, name: 'STATE ONE' },
+                district: { id: DIST_ID, name: 'DIST ONE' },
+              },
+              eligibility: { eligible: false, supported_commodity: true },
+              actuals: {
+                aggregation: 'daily_median_modal_price',
+                first_observed_date: '2024-01-01',
+                last_observed_date: '2025-06-11',
+                observed_days_count: 50,
+                series: [{ observed_date: '2025-06-11', modal_price: 1200, quote_count: 1 }],
+              },
+              forecast: null,
+              disclosures: [],
+            },
+            meta: META,
+          },
+        });
+    });
+
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/mandi': () => pendingForecast,
+      }),
+    );
+    renderApp('/simulate', { fetchImpl });
+
+    fireEvent.click(await screen.findByRole('button', { name: /Test Mandi \(DIST ONE\)/i }));
+    expect(
+      await screen.findByLabelText('Loading observed price and forecast eligibility'),
+    ).toHaveAttribute('aria-busy', 'true');
+
+    await act(async () => {
+      releaseForecast();
+    });
+    expect(await screen.findByText(/Older report \(\d+ days old\):/i)).toBeVisible();
+    expect(screen.getByText(/Current mandi prices may differ significantly/i)).toBeVisible();
+  });
+
+  it('handles forecast and eligible-market errors with working Retry controls', async () => {
+    let eligibleCalls = 0;
+    let forecastCalls = 0;
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/eligible-markets': () => {
+          eligibleCalls += 1;
+          if (eligibleCalls === 1) {
+            return {
+              status: 503,
+              body: { error: { code: 'DEPENDENCY_UNREACHABLE', message: 'ML down' } },
+            };
+          }
+          return baseHandlers()['/api/v1/forecasts/eligible-markets']();
+        },
+        '/api/v1/forecasts/mandi': () => {
+          forecastCalls += 1;
+          if (forecastCalls === 1) {
+            return {
+              status: 503,
+              body: { error: { code: 'DEPENDENCY_UNREACHABLE', message: 'Forecast down' } },
+            };
+          }
+          return baseHandlers()['/api/v1/forecasts/mandi']();
+        },
+      }),
+    );
+
+    renderApp('/simulate', { fetchImpl });
+
+    const alertsAfterLoad = await screen.findAllByRole('alert');
+    expect(alertsAfterLoad.length).toBeGreaterThanOrEqual(1);
+    const retryButtons1 = screen.getAllByRole('button', { name: 'Retry' });
+    fireEvent.click(retryButtons1[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Test Mandi \(DIST ONE\)/i }));
+
+    expect(await screen.findByRole('alert')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect((await screen.findAllByText(/Historical observed/i)).length).toBeGreaterThanOrEqual(1);
+    expect(eligibleCalls).toBeGreaterThanOrEqual(2);
+    expect(forecastCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it('handles missing observed baseline, invalid inputs, sliders, and Reset assumptions', async () => {
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/mandi': () => ({
+          body: {
+            data: {
+              status: 'unavailable',
+              commodity: { id: POTATO_ID, name: 'Potato' },
+              market: {
+                id: M1,
+                name: 'Test Mandi',
+                verification_status: 'unverified',
+                district_status: 'resolved',
+                state: { id: STATE_ID, name: 'STATE ONE' },
+                district: { id: DIST_ID, name: 'DIST ONE' },
+              },
+              eligibility: { eligible: false, supported_commodity: true },
+              actuals: { series: [] },
+              forecast: null,
+              disclosures: [],
+            },
+            meta: META,
+          },
+        }),
+      }),
+    );
+    const { unmount } = renderApp('/simulate', { fetchImpl });
+    fireEvent.click(await screen.findByRole('button', { name: /Test Mandi \(DIST ONE\)/i }));
+    expect(await screen.findByText('No observed baseline price')).toBeVisible();
+    expect(screen.getByText('Waiting for baseline price')).toBeVisible();
+    unmount();
+
+    // Valid baseline: verify validation errors, sliders, and Reset assumptions.
+    renderApp('/simulate', { fetchImpl: mockFetch(baseHandlers()) });
+    fireEvent.click(await screen.findByRole('button', { name: /Test Mandi \(DIST ONE\)/i }));
+    expect((await screen.findAllByText(/Historical observed/i)).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.change(screen.getByLabelText(/Harvest quantity/i), { target: { value: '-5' } });
+    expect((await screen.findAllByText(/greater than 0/i)).length).toBeGreaterThanOrEqual(1);
+    fireEvent.change(screen.getByLabelText(/Harvest quantity/i), { target: { value: '10' } });
+
+    fireEvent.change(screen.getByLabelText(/Transport \(INR\/qtl\)/i), {
+      target: { value: '-10' },
+    });
+    expect((await screen.findAllByText(/cannot be negative/i)).length).toBeGreaterThanOrEqual(1);
+    fireEvent.change(screen.getByLabelText(/Handling \(INR\/qtl\)/i), {
+      target: { value: '9999' },
+    });
+    expect((await screen.findAllByText(/at most ₹5,000\/qtl/i)).length).toBeGreaterThanOrEqual(1);
+    fireEvent.change(screen.getByLabelText(/Transport \(INR\/qtl\)/i), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText(/Handling \(INR\/qtl\)/i), { target: { value: '' } });
+
+    // Price shift +10% (₹2,200) and storage loss 5% (9.5 qtl) => ₹20,900
+    fireEvent.change(screen.getByLabelText(/Hypothetical price shift/i), {
+      target: { value: '10' },
+    });
+    fireEvent.change(screen.getByLabelText(/Hypothetical storage loss/i), {
+      target: { value: '5' },
+    });
+    expect((await screen.findAllByText('₹20,900')).length).toBeGreaterThanOrEqual(1);
+
+    // Reset assumptions restores baseline ₹20,000 and clears sliders/costs.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset assumptions' }));
+    expect((await screen.findAllByText('₹20,000')).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByLabelText(/Hypothetical price shift/i)).toHaveValue('0');
+    expect(screen.getByLabelText(/Hypothetical storage loss/i)).toHaveValue('0');
+  });
+
+  it('applies signed-in profile defaults, resets on sign-out, and isolates accounts sharing the same masked phone', async () => {
+    /** @type {(u: { maskedPhone: string } | null) => void} */
+    let emitUser = () => {};
+    let currentToken = 'token-account-1';
+    const fakeAuth = {
+      subscribe(listener) {
+        emitUser = listener;
+        listener({ maskedPhone: '+91 •••••• 1234' });
+        return () => {};
+      },
+      async sendCode() {},
+      async confirmCode() {},
+      resetChallenge() {},
+      async signOut() {},
+      async getIdToken() {
+        return currentToken;
+      },
+    };
+
+    const meCalls = [];
+    const baseFetch = mockFetch(baseHandlers());
+    const fetchImpl = async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/me') {
+        const auth = init?.headers?.get?.('Authorization') ?? init?.headers?.Authorization ?? '';
+        meCalls.push(auth);
+        if (auth === 'Bearer token-account-1') {
+          return new Response(
+            JSON.stringify({
+              data: {
+                state: { id: STATE_ID, name: 'STATE ONE' },
+                district: { id: DIST_ID, name: 'DIST ONE' },
+                market: { id: M1, name: 'Test Mandi' },
+                commodities: [{ id: TOMATO_ID, name: 'Tomato' }],
+                updated_at: null,
+              },
+              meta: META,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        // Account 2 shares the exact same maskedPhone suffix but has EMPTY preferences.
+        return new Response(
+          JSON.stringify({
+            data: { state: null, district: null, market: null, commodities: [], updated_at: null },
+            meta: META,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return baseFetch(input, init);
+    };
+
+    renderApp('/simulate', { fetchImpl, auth: fakeAuth });
+    await waitFor(() => expect(screen.getByLabelText('Commodity')).toHaveValue(TOMATO_ID));
+    expect(screen.getByLabelText('State filter')).toHaveValue(STATE_ID);
+    await waitFor(() => expect(screen.getByLabelText('Mandi')).toHaveValue(M1));
+
+    // Enter a quantity under Account 1 to confirm account switching clears local edits too.
+    fireEvent.change(screen.getByLabelText(/Harvest quantity/i), { target: { value: '25' } });
+    expect(screen.getByLabelText(/Harvest quantity/i)).toHaveValue(25);
+
+    // Switch directly to Account 2 with the exact same maskedPhone.
+    currentToken = 'token-account-2';
+    await act(async () => {
+      emitUser({ maskedPhone: '+91 •••••• 1234' });
+    });
+    await waitFor(() => expect(screen.getByLabelText('Commodity')).toHaveValue(POTATO_ID));
+    expect(screen.getByLabelText('State filter')).toHaveValue('');
+    expect(screen.getByLabelText(/Harvest quantity/i)).toHaveValue(null);
+
+    // Sign out: defaults stay Potato + blank location and no new /me call is issued.
+    const callsBeforeSignOut = meCalls.length;
+    await act(async () => {
+      emitUser(null);
+    });
+    await waitFor(() => expect(screen.getByLabelText('Commodity')).toHaveValue(POTATO_ID));
+    expect(screen.getByLabelText('State filter')).toHaveValue('');
+    expect(meCalls.length).toBe(callsBeforeSignOut);
+  });
+
+  it('sends zero /api/v1/me calls and zero Authorization headers when signed out', async () => {
+    const seenAuth = [];
+    const seenMe = [];
+    const base = baseHandlers();
+    const fetchImpl = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/api/v1/me')) seenMe.push(u);
+      const auth = init?.headers?.get?.('Authorization') ?? init?.headers?.Authorization;
+      if (auth) seenAuth.push(auth);
+      return mockFetch(base)(url, init);
+    };
+    renderApp('/simulate', { fetchImpl });
+    const commodity = await screen.findByLabelText('Commodity');
+    await waitFor(() => expect(commodity).toHaveValue(POTATO_ID));
+    expect(seenMe).toEqual([]);
+    expect(seenAuth).toEqual([]);
   });
 });

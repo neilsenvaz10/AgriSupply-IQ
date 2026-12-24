@@ -25,6 +25,7 @@ export function testConfig(overrides = {}) {
       windowMs: 60_000,
       public: 100000,
       forecast: 100000,
+      copilot: 100000,
       probes: 100000,
       profileIp: 100000,
       profileRead: 100000,

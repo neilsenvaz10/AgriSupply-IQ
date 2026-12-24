@@ -35,7 +35,15 @@ const SCREENS = [
  * data-dependent behaviour is tested in historicalPages.test.jsx and ForecastPage.test.jsx. The
  * screens below still have no backend and must keep showing honest unavailable states.
  */
-const INTEGRATED = ['/dashboard', '/markets', '/commodities', '/forecast', '/simulate'];
+const INTEGRATED = [
+  '/dashboard',
+  '/markets',
+  '/commodities',
+  '/forecast',
+  '/allocate',
+  '/simulate',
+  '/assistant',
+];
 const UNAVAILABLE = SCREENS.filter(([path]) => !INTEGRATED.includes(path));
 
 /** Anything that would look like market data or a recommendation. */
@@ -145,15 +153,6 @@ describe('no fabricated agricultural values', () => {
   );
 
   it('offers no selectable commodity, state or market options (the registry is not loaded)', async () => {
-    for (const path of ['/allocate']) {
-      const { unmount } = renderApp(path);
-      await screen.findByRole('main');
-      for (const select of screen.getAllByRole('combobox')) {
-        expect(select).toBeDisabled();
-        expect(within(select).getAllByRole('option')).toHaveLength(1);
-      }
-      unmount();
-    }
     // Milestone 13.1: the profile's selects exist only for a signed-in farmer (see profilePage.test.jsx); an
     // anonymous visitor, or a build without sign-in, sees no registry control at all.
     const { unmount } = renderApp('/profile');
@@ -198,15 +197,12 @@ describe('unavailable actions do not pretend to succeed', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps Send disabled in the AI Copilot, and sending never produces an answer', async () => {
+  it('keeps Voice input disabled in the AI Copilot and Send disabled when input is empty', async () => {
     renderApp('/assistant');
-    const send = await screen.findByRole('button', { name: /send \(not available\)/i });
+    const send = await screen.findByRole('button', { name: /send question/i });
     expect(send).toBeDisabled();
-    const input = screen.getByRole('textbox', { name: /ask the ai copilot/i });
-    fireEvent.change(input, { target: { value: 'Which mandi is best?' } });
-    fireEvent.submit(/** @type {HTMLFormElement} */ (input.closest('form')));
+    expect(screen.getByRole('button', { name: /voice input \(not available\)/i })).toBeDisabled();
     expect(screen.queryByText(/recommend|best mandi is|you should/i)).not.toBeInTheDocument();
-    expect(within(screen.getByRole('log')).queryAllByRole('article')).toHaveLength(0);
   });
 });
 
@@ -280,11 +276,11 @@ describe('working frontend interactions', () => {
   it('AI Copilot: suggested questions fill the input without sending anything', async () => {
     renderApp('/assistant');
     const chip = await screen.findByRole('button', {
-      name: /which mandi gives the highest profit today/i,
+      name: /should i sell now or wait/i,
     });
     fireEvent.click(chip);
     expect(screen.getByRole('textbox', { name: /ask the ai copilot/i })).toHaveValue(
-      'Which mandi gives the highest profit today?',
+      'Should I sell now or wait?',
     );
   });
 

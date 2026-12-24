@@ -13,6 +13,27 @@ export const MIN_PRICE_SHIFT_PCT = -20;
 export const MAX_PRICE_SHIFT_PCT = 20;
 export const MIN_STORAGE_LOSS_PCT = 0;
 export const MAX_STORAGE_LOSS_PCT = 10;
+export const STALE_OBSERVATION_DAYS = 60;
+
+/**
+ * Computes age in whole UTC calendar days between an observed ISO date (`YYYY-MM-DD`) and `now`.
+ * Returns `null` when the date cannot be parsed or lies in the future relative to `now`.
+ *
+ * @param {string | null | undefined} observedDate
+ * @param {Date} [now]
+ * @returns {number | null}
+ */
+export function computeObservedAgeDays(observedDate, now = new Date()) {
+  if (typeof observedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(observedDate)) {
+    return null;
+  }
+  const obsMs = Date.parse(`${observedDate}T00:00:00Z`);
+  if (!Number.isFinite(obsMs)) return null;
+  const todayIso = now.toISOString().slice(0, 10);
+  const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+  const diffDays = Math.floor((todayMs - obsMs) / 86_400_000);
+  return diffDays >= 0 ? diffDays : null;
+}
 
 const round2 = (/** @type {number} */ value) => Math.round(value * 100) / 100;
 const round4 = (/** @type {number} */ value) => Math.round(value * 10_000) / 10_000;

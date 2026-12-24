@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  STALE_OBSERVATION_DAYS,
   buildForecastScenarios,
+  computeObservedAgeDays,
   parseOptionalCost,
   parseQuantityQuintals,
   simulateWhatIf,
@@ -172,5 +174,16 @@ describe('whatIfSimulator pure calculations', () => {
     expect(parseQuantityQuintals('0').error).toMatch(/greater than 0/i);
     expect(parseOptionalCost('', 'Transport').value).toBe(0);
     expect(parseOptionalCost('-1', 'Transport').error).toMatch(/negative/i);
+  });
+
+  it('computes observed age in whole UTC days and handles invalid or future dates safely', () => {
+    const now = new Date('2026-12-24T10:00:00Z');
+    expect(STALE_OBSERVATION_DAYS).toBe(60);
+    expect(computeObservedAgeDays('2026-12-23', now)).toBe(1);
+    expect(computeObservedAgeDays('2026-10-25', now)).toBe(60);
+    expect(computeObservedAgeDays('2026-10-24', now)).toBe(61);
+    expect(computeObservedAgeDays('2026-12-25', now)).toBeNull();
+    expect(computeObservedAgeDays('not-a-date', now)).toBeNull();
+    expect(computeObservedAgeDays(null, now)).toBeNull();
   });
 });

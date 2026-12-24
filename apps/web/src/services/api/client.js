@@ -38,6 +38,7 @@ import { ApiError } from './errors';
  * @property {<T>(path: string, options: GetOptions<T>) => Promise<T>} get Resolves with the
  *   parsed body, or rejects with an `ApiError`. Never resolves with fabricated data.
  * @property {<T>(path: string, options: PutOptions<T>) => Promise<T>} put Sends a JSON body; same guarantees.
+ * @property {<T>(path: string, options: PutOptions<T>) => Promise<T>} post Sends a JSON body via POST; same guarantees.
  */
 
 /**
@@ -61,7 +62,7 @@ export function createApiClient(options) {
   const { baseUrl, timeoutMs } = options;
   /**
    * @template T
-   * @param {'GET' | 'PUT'} method
+   * @param {'GET' | 'PUT' | 'POST'} method
    * @param {string} path
    * @param {GetOptions<T> & { body?: unknown }} options
    * @returns {Promise<T>}
@@ -144,5 +145,6 @@ export function createApiClient(options) {
     timeoutMs,
     get: (path, options) => send('GET', path, options),
     put: (path, options) => send('PUT', path, options),
+    post: (path, options) => send('POST', path, options),
   };
 }

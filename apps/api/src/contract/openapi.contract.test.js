@@ -57,10 +57,14 @@ describe('docs/api/express.openapi.json', () => {
     const paths = Object.keys(document.paths);
     expect(paths).toEqual(expect.arrayContaining(['/health', '/health/dependencies', '/ready']));
     for (const path of paths.filter((p) => p.startsWith('/api/v1/'))) {
-      // Milestone 13.1: /api/v1/me is the one authenticated, writable resource; everything else is public GET.
-      expect(Object.keys(document.paths[path])).toEqual(
-        path === '/api/v1/me' ? ['get', 'put'] : ['get'],
-      );
+      // Milestone 13.1: /api/v1/me is authenticated get/put; Step 3: /api/v1/copilot/ask is public read-only post.
+      const expected =
+        path === '/api/v1/me'
+          ? ['get', 'put']
+          : path === '/api/v1/copilot/ask'
+            ? ['post']
+            : ['get'];
+      expect(Object.keys(document.paths[path])).toEqual(expected);
     }
     expect(paths.filter((p) => !p.startsWith('/api/v1/')).sort()).toEqual([
       '/health',

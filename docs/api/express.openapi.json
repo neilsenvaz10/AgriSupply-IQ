@@ -31,7 +31,9 @@
   "paths": {
     "/health": {
       "get": {
-        "tags": ["operations"],
+        "tags": [
+          "operations"
+        ],
         "summary": "Liveness",
         "operationId": "getHealth",
         "parameters": [
@@ -60,7 +62,9 @@
     },
     "/health/dependencies": {
       "get": {
-        "tags": ["operations"],
+        "tags": [
+          "operations"
+        ],
         "summary": "Dependency status (probe results)",
         "operationId": "getDependencies",
         "parameters": [
@@ -89,7 +93,9 @@
     },
     "/ready": {
       "get": {
-        "tags": ["operations"],
+        "tags": [
+          "operations"
+        ],
         "summary": "Readiness of the API",
         "operationId": "getReady",
         "parameters": [
@@ -133,7 +139,9 @@
     },
     "/api/v1/states": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "States and union territories with their source labels",
         "operationId": "listStates",
         "parameters": [
@@ -147,7 +155,10 @@
             "description": "Filter by kind.",
             "schema": {
               "type": "string",
-              "enum": ["state", "union_territory"]
+              "enum": [
+                "state",
+                "union_territory"
+              ]
             }
           },
           {
@@ -223,7 +234,9 @@
     },
     "/api/v1/districts": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Districts (provisional 2022 reference)",
         "operationId": "listDistricts",
         "parameters": [
@@ -312,7 +325,9 @@
     },
     "/api/v1/geography/unresolved": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Labels that could not be mapped to a reference identity",
         "operationId": "getUnresolvedGeography",
         "parameters": [
@@ -362,7 +377,9 @@
     },
     "/api/v1/commodities": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Commodity catalog with observed coverage per granularity",
         "operationId": "listCommodities",
         "parameters": [
@@ -450,7 +467,9 @@
     },
     "/api/v1/commodities/{id}": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "One commodity and its varieties",
         "operationId": "getCommodity",
         "parameters": [
@@ -494,8 +513,8 @@
               }
             }
           },
-          "503": {
-            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
+          "404": {
+            "description": "No such resource (NOT_FOUND).",
             "content": {
               "application/json": {
                 "schema": {
@@ -504,8 +523,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such resource (NOT_FOUND).",
+          "503": {
+            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
             "content": {
               "application/json": {
                 "schema": {
@@ -519,7 +538,9 @@
     },
     "/api/v1/markets": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Market directory with verification status",
         "operationId": "listMarkets",
         "parameters": [
@@ -553,7 +574,10 @@
             "description": "Filter by whether the district was resolved.",
             "schema": {
               "type": "string",
-              "enum": ["resolved", "unresolved"]
+              "enum": [
+                "resolved",
+                "unresolved"
+              ]
             }
           },
           {
@@ -563,7 +587,10 @@
             "description": "Filter by verification status.",
             "schema": {
               "type": "string",
-              "enum": ["unverified", "verified"]
+              "enum": [
+                "unverified",
+                "verified"
+              ]
             }
           },
           {
@@ -639,7 +666,9 @@
     },
     "/api/v1/markets/{id}": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "One market with its observed mandi-price coverage",
         "operationId": "getMarket",
         "parameters": [
@@ -683,8 +712,8 @@
               }
             }
           },
-          "503": {
-            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
+          "404": {
+            "description": "No such resource (NOT_FOUND).",
             "content": {
               "application/json": {
                 "schema": {
@@ -693,8 +722,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such resource (NOT_FOUND).",
+          "503": {
+            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
             "content": {
               "application/json": {
                 "schema": {
@@ -708,7 +737,9 @@
     },
     "/api/v1/mandi-prices": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Historical mandi-level daily prices",
         "operationId": "listMandiPrices",
         "parameters": [
@@ -762,7 +793,10 @@
             "description": "Filter markets by whether their district identity is resolved or unresolved.",
             "schema": {
               "type": "string",
-              "enum": ["resolved", "unresolved"]
+              "enum": [
+                "resolved",
+                "unresolved"
+              ]
             }
           },
           {
@@ -849,7 +883,9 @@
     },
     "/api/v1/state-prices": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Historical state-level daily prices and arrivals",
         "operationId": "listStatePrices",
         "parameters": [
@@ -960,7 +996,9 @@
     },
     "/api/v1/national-prices": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Historical national monthly average prices",
         "operationId": "listNationalPrices",
         "parameters": [
@@ -1059,7 +1097,9 @@
     },
     "/api/v1/wpi/series": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Wholesale Price Index series",
         "operationId": "listWpiSeries",
         "parameters": [
@@ -1138,7 +1178,9 @@
     },
     "/api/v1/wpi/observations": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Wholesale Price Index values of one series",
         "operationId": "listWpiObservations",
         "parameters": [
@@ -1221,8 +1263,8 @@
               }
             }
           },
-          "503": {
-            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
+          "404": {
+            "description": "No such resource (NOT_FOUND).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1231,8 +1273,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such resource (NOT_FOUND).",
+          "503": {
+            "description": "The database is unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1247,7 +1289,9 @@
     },
     "/api/v1/sources": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Data sources, files, load counters, assumptions and freshness",
         "operationId": "listSources",
         "parameters": [
@@ -1297,7 +1341,9 @@
     },
     "/api/v1/coverage": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Coverage summary",
         "operationId": "getCoverage",
         "parameters": [
@@ -1347,7 +1393,9 @@
     },
     "/api/v1/mandi-prices/compare": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Compare 2 to 5 canonical mandis for one commodity using each mandi's latest daily median",
         "operationId": "compareMandiPrices",
         "description": "Read-only historical comparison across 2 to 5 unique canonical mandis. Each mandi returns its own latest causal anomaly-screened daily median (PERCENTILE_CONT(0.5), INR 100-15,000/qtl) across mandi_observations and valid observation_conflicts, plus date difference vs newest report, >60-day staleness flag, and unit compatibility. Never invents distances, freight, fees or live prices.",
@@ -1397,18 +1445,32 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["data", "meta"],
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
                   "properties": {
                     "data": {
                       "type": "object",
-                      "required": ["commodity", "comparison", "markets"],
+                      "required": [
+                        "commodity",
+                        "comparison",
+                        "markets"
+                      ],
                       "properties": {
                         "commodity": {
                           "type": "object",
-                          "required": ["id", "name"],
+                          "required": [
+                            "id",
+                            "name"
+                          ],
                           "properties": {
-                            "id": { "type": "string" },
-                            "name": { "type": "string" }
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
                           }
                         },
                         "comparison": {
@@ -1424,26 +1486,71 @@
                             "price_spread_pct"
                           ],
                           "properties": {
-                            "requested_market_count": { "type": "integer" },
-                            "priced_market_count": { "type": "integer" },
-                            "unit_compatible": { "type": "boolean" },
-                            "mixed_units": { "type": "boolean" },
-                            "oldest_observed_date": { "type": ["string", "null"] },
-                            "newest_observed_date": { "type": ["string", "null"] },
-                            "date_span_days": { "type": ["integer", "null"] },
-                            "dates_differ_over_3d": { "type": "boolean" },
-                            "price_spread_inr": { "type": ["number", "null"] },
-                            "price_spread_pct": { "type": ["number", "null"] }
+                            "requested_market_count": {
+                              "type": "integer"
+                            },
+                            "priced_market_count": {
+                              "type": "integer"
+                            },
+                            "unit_compatible": {
+                              "type": "boolean"
+                            },
+                            "mixed_units": {
+                              "type": "boolean"
+                            },
+                            "oldest_observed_date": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "newest_observed_date": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "date_span_days": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "dates_differ_over_3d": {
+                              "type": "boolean"
+                            },
+                            "price_spread_inr": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            },
+                            "price_spread_pct": {
+                              "type": [
+                                "number",
+                                "null"
+                              ]
+                            }
                           }
                         },
                         "markets": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "required": ["market", "latest_price"],
+                            "required": [
+                              "market",
+                              "latest_price"
+                            ],
                             "properties": {
-                              "market": { "type": "object" },
-                              "latest_price": { "type": ["object", "null"] }
+                              "market": {
+                                "type": "object"
+                              },
+                              "latest_price": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ]
+                              }
                             }
                           }
                         }
@@ -1451,10 +1558,17 @@
                     },
                     "meta": {
                       "type": "object",
-                      "required": ["data_status", "is_live"],
+                      "required": [
+                        "data_status",
+                        "is_live"
+                      ],
                       "properties": {
-                        "data_status": { "type": "string" },
-                        "is_live": { "type": "boolean" }
+                        "data_status": {
+                          "type": "string"
+                        },
+                        "is_live": {
+                          "type": "boolean"
+                        }
                       }
                     }
                   }
@@ -1487,7 +1601,9 @@
     },
     "/api/v1/mandi-prices/latest": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Each mandi's latest available observation of one commodity",
         "operationId": "listLatestMandiPrices",
         "description": "Historical snapshot, not a live feed. For the required commodity it returns, per mandi that has at least one observation of it, that mandi's OWN newest observation (its observed_date is the date in the source file, unrelated to requested_at). Mandis with no observation of the commodity are absent; nothing is taken from state-level or national data. Ordering is by mandi name then id, a stable keyset order that is not a ranking. When several rows share a mandi's latest date, one is returned by a price-neutral rule (variety label, then grade, then id) and observations_on_latest_date says how many rows that date has. Price units, unit assumptions, source labels, provenance and market verification are the same as /mandi-prices. meta.reference_date is the newest observation date in the same scope, for describing how many days earlier a mandi last reported.",
@@ -1588,7 +1704,9 @@
     },
     "/api/v1/mandi-prices/summary": {
       "get": {
-        "tags": ["historical-market"],
+        "tags": [
+          "historical-market"
+        ],
         "summary": "Aggregated mandi-level historical summary and daily modal-price series",
         "operationId": "getMandiPricesSummary",
         "description": "Historical snapshot, not a live feed. Aggregates observed mandi_daily rows for one commodity across a bounded date window (at most 366 days). Missing days are omitted and never interpolated, mixed currencies or units are never averaged, and state/national datasets are never mixed.",
@@ -1643,7 +1761,10 @@
             "description": "Restrict summary to markets with resolved or unresolved district identity.",
             "schema": {
               "type": "string",
-              "enum": ["resolved", "unresolved"]
+              "enum": [
+                "resolved",
+                "unresolved"
+              ]
             }
           },
           {
@@ -1708,7 +1829,9 @@
     },
     "/api/v1/forecasts/mandi": {
       "get": {
-        "tags": ["forecasts"],
+        "tags": [
+          "forecasts"
+        ],
         "summary": "Causal 1-, 3-, and 7-day mandi modal price forecasts (or unavailable)",
         "operationId": "getMandiForecast",
         "description": "Reads historical mandi observations read-only from PostgreSQL and forwards them to the internal FastAPI forecasting service. Only Potato, Onion and Wheat markets passing the continuity checks currently produce available forecasts; historical actuals and model predictions are returned separately, and meta.is_live and forecast.is_live_forecast are always false.",
@@ -1783,7 +1906,6 @@
               }
             }
           },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "400": {
             "description": "Invalid query parameter (INVALID_PARAMETER).",
             "content": {
@@ -1804,6 +1926,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "503": {
             "description": "Database or forecasting dependency unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
             "content": {
@@ -1819,7 +1944,9 @@
     },
     "/api/v1/forecasts/eligible-markets": {
       "get": {
-        "tags": ["forecasts"],
+        "tags": [
+          "forecasts"
+        ],
         "summary": "List backtest-verified mandis eligible for historical-cutoff forecasts (Potato, Onion, Wheat)",
         "operationId": "listEligibleForecastMarkets",
         "description": "Reads historical mandi observations of Potato, Onion or Wheat read-only from PostgreSQL and verifies candidate markets through the FastAPI forecasting service against existing continuity (>=365 observed days, >=60% span coverage, <=31-day max gap, INR/quintal) and rolling-origin backtesting criteria. Never loosens eligibility rules or fabricates forecasts.",
@@ -1904,7 +2031,6 @@
               }
             }
           },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "400": {
             "description": "Invalid query parameter (INVALID_PARAMETER).",
             "content": {
@@ -1925,6 +2051,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "503": {
             "description": "Database or forecasting dependency unreachable or timed out (DEPENDENCY_UNREACHABLE / DEPENDENCY_TIMEOUT).",
             "content": {
@@ -1940,7 +2069,9 @@
     },
     "/api/v1/me": {
       "get": {
-        "tags": ["profile"],
+        "tags": [
+          "profile"
+        ],
         "operationId": "getMyProfile",
         "summary": "The signed-in farmer's saved preferences",
         "security": [
@@ -1975,7 +2106,6 @@
               }
             }
           },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "401": {
             "description": "No valid Firebase ID token (UNAUTHENTICATED).",
             "content": {
@@ -1993,6 +2123,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "503": {
             "description": "Sign-in is not configured or Firebase is unreachable (AUTH_UNAVAILABLE), or the database is unavailable.",
             "content": {
@@ -2006,7 +2139,9 @@
         }
       },
       "put": {
-        "tags": ["profile"],
+        "tags": [
+          "profile"
+        ],
         "operationId": "putMyProfile",
         "summary": "Save the signed-in farmer's preferences (replaces them)",
         "security": [
@@ -2061,17 +2196,6 @@
               }
             }
           },
-          "415": {
-            "description": "The body is not application/json (UNSUPPORTED_MEDIA_TYPE).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "401": {
             "description": "No valid Firebase ID token (UNAUTHENTICATED).",
             "content": {
@@ -2089,8 +2213,122 @@
               }
             }
           },
+          "415": {
+            "description": "The body is not application/json (UNSUPPORTED_MEDIA_TYPE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "503": {
             "description": "Sign-in is not configured or Firebase is unreachable (AUTH_UNAVAILABLE), or the database is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/copilot/ask": {
+      "post": {
+        "tags": [
+          "copilot"
+        ],
+        "operationId": "askCopilot",
+        "summary": "Ask the Stage 1 deterministic, data-grounded AI Copilot",
+        "description": "Read-only, public, deterministic market assistant grounded solely in FASALYTICS PostgreSQL records and validated historical-cutoff forecasts. Uses no external paid LLM (external_llm_used is always false). Never reads, logs, stores, or echoes Firebase tokens, phone numbers, or UIDs. Rejects unknown fields, empty/oversized questions (>300 chars), control characters, and HTML tags with 400. Refuses prompt-injection, secret-extraction, and SQL-injection patterns deterministically with intent=\"refused\". Rate limited per client IP via RATE_LIMIT_COPILOT_PER_MINUTE (default 30/min) on top of the global public API limiter. Body size capped at 4 KB.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopilotAskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Grounded Stage 1 response (or deterministic refusal / unsupported disclosure).",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CopilotResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed JSON body, unexpected field, empty/oversized (>300 chars) question, control characters, HTML tags, invalid UUID, or more than 5 market_ids (INVALID_QUERY).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Requested commodity_id or one or more market_ids do not exist (NOT_FOUND).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "HTTP method not allowed; only POST is supported (METHOD_NOT_ALLOWED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body exceeds the 4 KB copilot limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "description": "Database is not configured or unreachable for grounded data intents (DEPENDENCY_UNREACHABLE). Pure explanatory/refusal intents still return 200 without DB.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2110,21 +2348,32 @@
         "headers": {
           "Retry-After": {
             "description": "Seconds to wait before retrying.",
-            "schema": { "type": "integer", "minimum": 1 }
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
           },
           "RateLimit": {
             "description": "IETF draft RateLimit header: remaining requests and seconds until reset.",
-            "schema": { "type": "string" }
+            "schema": {
+              "type": "string"
+            }
           },
           "RateLimit-Policy": {
             "description": "IETF draft RateLimit-Policy header: the limit and its window.",
-            "schema": { "type": "string" }
+            "schema": {
+              "type": "string"
+            }
           },
-          "X-Request-Id": { "$ref": "#/components/headers/RequestId" }
+          "X-Request-Id": {
+            "$ref": "#/components/headers/RequestId"
+          }
         },
         "content": {
           "application/json": {
-            "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
           }
         }
       }
@@ -2164,11 +2413,15 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ok"]
+            "enum": [
+              "ok"
+            ]
           },
           "service": {
             "type": "string",
-            "enum": ["fasalytics-api"]
+            "enum": [
+              "fasalytics-api"
+            ]
           },
           "version": {
             "type": "string"
@@ -2186,11 +2439,19 @@
       "DependencyReport": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["status", "message"],
+        "required": [
+          "status",
+          "message"
+        ],
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["healthy", "unreachable", "not_configured", "not_checked"]
+            "enum": [
+              "healthy",
+              "unreachable",
+              "not_configured",
+              "not_checked"
+            ]
           },
           "latencyMs": {
             "type": "integer",
@@ -2219,11 +2480,18 @@
       "DependenciesResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["service", "checked_at", "overall", "dependencies"],
+        "required": [
+          "service",
+          "checked_at",
+          "overall",
+          "dependencies"
+        ],
         "properties": {
           "service": {
             "type": "string",
-            "enum": ["fasalytics-api"]
+            "enum": [
+              "fasalytics-api"
+            ]
           },
           "checked_at": {
             "type": "string",
@@ -2231,12 +2499,19 @@
           },
           "overall": {
             "type": "string",
-            "enum": ["healthy", "degraded", "unknown"]
+            "enum": [
+              "healthy",
+              "degraded",
+              "unknown"
+            ]
           },
           "dependencies": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["postgres", "intelligence_service"],
+            "required": [
+              "postgres",
+              "intelligence_service"
+            ],
             "properties": {
               "postgres": {
                 "$ref": "#/components/schemas/DependencyReport"
@@ -2251,7 +2526,11 @@
       "ReadyDependency": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["required", "status", "message"],
+        "required": [
+          "required",
+          "status",
+          "message"
+        ],
         "properties": {
           "required": {
             "type": "boolean",
@@ -2259,7 +2538,12 @@
           },
           "status": {
             "type": "string",
-            "enum": ["healthy", "unreachable", "not_configured", "not_checked"]
+            "enum": [
+              "healthy",
+              "unreachable",
+              "not_configured",
+              "not_checked"
+            ]
           },
           "latencyMs": {
             "type": "integer",
@@ -2279,19 +2563,29 @@
       "ModelsReport": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["status", "message", "gates_readiness"],
+        "required": [
+          "status",
+          "message",
+          "gates_readiness"
+        ],
         "description": "The intelligence service's OWN /ready answer. `ready` only when it returns 200 with model_ready=true. Informational: it never gates the API's readiness.",
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ready", "not_ready", "unknown"]
+            "enum": [
+              "ready",
+              "not_ready",
+              "unknown"
+            ]
           },
           "message": {
             "type": "string"
           },
           "gates_readiness": {
             "type": "boolean",
-            "enum": [false]
+            "enum": [
+              false
+            ]
           }
         }
       },
@@ -2310,11 +2604,16 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ready", "not_ready"]
+            "enum": [
+              "ready",
+              "not_ready"
+            ]
           },
           "service": {
             "type": "string",
-            "enum": ["fasalytics-api"]
+            "enum": [
+              "fasalytics-api"
+            ]
           },
           "version": {
             "type": "string"
@@ -2327,13 +2626,19 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": ["postgres", "intelligence_service"]
+              "enum": [
+                "postgres",
+                "intelligence_service"
+              ]
             }
           },
           "dependencies": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["postgres", "intelligence_service"],
+            "required": [
+              "postgres",
+              "intelligence_service"
+            ],
             "properties": {
               "postgres": {
                 "$ref": "#/components/schemas/ReadyDependency"
@@ -2351,13 +2656,18 @@
       "ErrorResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["error"],
+        "required": [
+          "error"
+        ],
         "description": "Standard error body for every failure (never stack traces, paths or submitted values).",
         "properties": {
           "error": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["code", "message"],
+            "required": [
+              "code",
+              "message"
+            ],
             "properties": {
               "code": {
                 "type": "string",
@@ -2392,7 +2702,11 @@
       "Pagination": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["limit", "has_more", "next_cursor"],
+        "required": [
+          "limit",
+          "has_more",
+          "next_cursor"
+        ],
         "properties": {
           "limit": {
             "type": "integer",
@@ -2402,7 +2716,10 @@
             "type": "boolean"
           },
           "next_cursor": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "description": "Opaque; pass back as ?cursor= to get the next page. null on the last page."
           }
         },
@@ -2411,15 +2728,24 @@
       "DataMeta": {
         "type": "object",
         "additionalProperties": true,
-        "required": ["data_status", "is_live", "notice", "granularity"],
+        "required": [
+          "data_status",
+          "is_live",
+          "notice",
+          "granularity"
+        ],
         "properties": {
           "data_status": {
             "type": "string",
-            "enum": ["historical_snapshot"]
+            "enum": [
+              "historical_snapshot"
+            ]
           },
           "is_live": {
             "type": "boolean",
-            "enum": [false]
+            "enum": [
+              false
+            ]
           },
           "notice": {
             "type": "string"
@@ -2448,14 +2774,20 @@
             "type": "string"
           },
           "source_file_id": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "ingestion_run_id": {
             "type": "string",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
           },
           "source_row_number": {
-            "type": ["integer", "null"]
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "is_historical_snapshot": {
             "type": "boolean"
@@ -2477,7 +2809,10 @@
       "Ref": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name"],
+        "required": [
+          "id",
+          "name"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2491,7 +2826,11 @@
       "StateMapping": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "mapping_status"],
+        "required": [
+          "id",
+          "name",
+          "mapping_status"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2502,7 +2841,10 @@
           },
           "mapping_status": {
             "type": "string",
-            "enum": ["resolved", "provisional"]
+            "enum": [
+              "resolved",
+              "provisional"
+            ]
           },
           "mapping_note": {
             "type": "string"
@@ -2532,21 +2874,36 @@
           },
           "mapping_basis": {
             "type": "string",
-            "enum": ["reviewed_decision", "exact_normalised_match"]
+            "enum": [
+              "reviewed_decision",
+              "exact_normalised_match"
+            ]
           },
           "mapping_status": {
             "type": "string",
-            "enum": ["resolved", "provisional"]
+            "enum": [
+              "resolved",
+              "provisional"
+            ]
           },
           "note": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "State": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "kind", "lgd_code", "source_labels"],
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "lgd_code",
+          "source_labels"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2557,10 +2914,16 @@
           },
           "kind": {
             "type": "string",
-            "enum": ["state", "union_territory"]
+            "enum": [
+              "state",
+              "union_territory"
+            ]
           },
           "lgd_code": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_labels": {
             "type": "array",
@@ -2573,7 +2936,13 @@
       "District": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "lgd_code", "state", "reference_status"],
+        "required": [
+          "id",
+          "name",
+          "lgd_code",
+          "state",
+          "reference_status"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2583,37 +2952,57 @@
             "type": "string"
           },
           "lgd_code": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "state": {
             "$ref": "#/components/schemas/Ref"
           },
           "reference_status": {
             "type": "string",
-            "enum": ["provisional-historical"]
+            "enum": [
+              "provisional-historical"
+            ]
           }
         }
       },
       "CommodityCoverage": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["observations", "first_date", "last_date"],
+        "required": [
+          "observations",
+          "first_date",
+          "last_date"
+        ],
         "properties": {
           "observations": {
             "type": "integer"
           },
           "first_date": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_date": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
       "Commodity": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "commodity_group", "coverage"],
+        "required": [
+          "id",
+          "name",
+          "commodity_group",
+          "coverage"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2623,12 +3012,19 @@
             "type": "string"
           },
           "commodity_group": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "coverage": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["mandi_daily", "state_daily", "national_monthly"],
+            "required": [
+              "mandi_daily",
+              "state_daily",
+              "national_monthly"
+            ],
             "properties": {
               "mandi_daily": {
                 "$ref": "#/components/schemas/CommodityCoverage"
@@ -2646,7 +3042,13 @@
       "CommodityDetail": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "commodity_group", "coverage", "varieties"],
+        "required": [
+          "id",
+          "name",
+          "commodity_group",
+          "coverage",
+          "varieties"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -2656,12 +3058,19 @@
             "type": "string"
           },
           "commodity_group": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "coverage": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["mandi_daily", "state_daily", "national_monthly"],
+            "required": [
+              "mandi_daily",
+              "state_daily",
+              "national_monthly"
+            ],
             "properties": {
               "mandi_daily": {
                 "$ref": "#/components/schemas/CommodityCoverage"
@@ -2708,9 +3117,15 @@
             "$ref": "#/components/schemas/Ref"
           },
           "district": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["id", "name"],
+            "required": [
+              "id",
+              "name"
+            ],
             "properties": {
               "id": {
                 "type": "string",
@@ -2723,20 +3138,35 @@
           },
           "district_status": {
             "type": "string",
-            "enum": ["resolved", "unresolved"]
+            "enum": [
+              "resolved",
+              "unresolved"
+            ]
           },
           "source_district_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "verification_status": {
             "type": "string",
-            "enum": ["unverified", "verified"]
+            "enum": [
+              "unverified",
+              "verified"
+            ]
           },
           "government_market_code": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "classification": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -2767,9 +3197,15 @@
             "$ref": "#/components/schemas/Ref"
           },
           "district": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["id", "name"],
+            "required": [
+              "id",
+              "name"
+            ],
             "properties": {
               "id": {
                 "type": "string",
@@ -2782,25 +3218,42 @@
           },
           "district_status": {
             "type": "string",
-            "enum": ["resolved", "unresolved"]
+            "enum": [
+              "resolved",
+              "unresolved"
+            ]
           },
           "source_district_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "verification_status": {
             "type": "string",
-            "enum": ["unverified", "verified"]
+            "enum": [
+              "unverified",
+              "verified"
+            ]
           },
           "government_market_code": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "classification": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "coverage": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["mandi_daily"],
+            "required": [
+              "mandi_daily"
+            ],
             "properties": {
               "mandi_daily": {
                 "type": "object",
@@ -2816,10 +3269,16 @@
                     "type": "integer"
                   },
                   "first_date": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "last_date": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "commodities": {
                     "type": "integer"
@@ -2860,7 +3319,9 @@
           },
           "granularity": {
             "type": "string",
-            "enum": ["mandi_daily"]
+            "enum": [
+              "mandi_daily"
+            ]
           },
           "observed_date": {
             "type": "string",
@@ -2888,7 +3349,10 @@
               },
               "district_status": {
                 "type": "string",
-                "enum": ["resolved", "unresolved"]
+                "enum": [
+                  "resolved",
+                  "unresolved"
+                ]
               }
             }
           },
@@ -2896,9 +3360,15 @@
             "$ref": "#/components/schemas/StateMapping"
           },
           "district": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["id", "name"],
+            "required": [
+              "id",
+              "name"
+            ],
             "properties": {
               "id": {
                 "type": "string",
@@ -2913,29 +3383,53 @@
             "$ref": "#/components/schemas/Ref"
           },
           "variety": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["id", "label"],
+            "required": [
+              "id",
+              "label"
+            ],
             "properties": {
               "id": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "label": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
           "grade": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "min_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "max_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "modal_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "price_currency": {
             "type": "string"
@@ -2944,16 +3438,27 @@
             "type": "string"
           },
           "source_price_unit_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "unit_basis": {
             "type": "string",
-            "enum": ["assumed_from_documentation", "source_stated"]
+            "enum": [
+              "assumed_from_documentation",
+              "source_stated"
+            ]
           },
           "source_labels": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["state", "district", "market", "commodity"],
+            "required": [
+              "state",
+              "district",
+              "market",
+              "commodity"
+            ],
             "properties": {
               "state": {
                 "type": "string"
@@ -3003,7 +3508,9 @@
           },
           "granularity": {
             "type": "string",
-            "enum": ["state_daily"]
+            "enum": [
+              "state_daily"
+            ]
           },
           "observed_date": {
             "type": "string",
@@ -3016,40 +3523,74 @@
             "$ref": "#/components/schemas/Ref"
           },
           "modal_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "price_currency": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "price_unit": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "price_unit_dimension": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_price_unit_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "arrival_quantity": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "arrival_unit": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "arrival_unit_dimension": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_arrival_unit_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "unit_basis": {
             "type": "string",
-            "enum": ["source_stated"]
+            "enum": [
+              "source_stated"
+            ]
           },
           "source_labels": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["state", "commodity", "commodity_group", "report"],
+            "required": [
+              "state",
+              "commodity",
+              "commodity_group",
+              "report"
+            ],
             "properties": {
               "state": {
                 "type": "string"
@@ -3058,10 +3599,16 @@
                 "type": "string"
               },
               "commodity_group": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "report": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
@@ -3099,7 +3646,9 @@
           },
           "granularity": {
             "type": "string",
-            "enum": ["national_monthly"]
+            "enum": [
+              "national_monthly"
+            ]
           },
           "period_month": {
             "type": "string",
@@ -3112,13 +3661,22 @@
             "$ref": "#/components/schemas/Ref"
           },
           "avg_min_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "avg_max_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "avg_modal_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "price_currency": {
             "type": "string"
@@ -3127,26 +3685,41 @@
             "type": "string"
           },
           "source_price_unit_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "unit_basis": {
             "type": "string",
-            "enum": ["assumed_from_documentation"]
+            "enum": [
+              "assumed_from_documentation"
+            ]
           },
           "source_reported_change": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "source_reported_change_status": {
             "type": "string",
-            "enum": ["unconfirmed_not_for_modelling"]
+            "enum": [
+              "unconfirmed_not_for_modelling"
+            ]
           },
           "source_calculation_type": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_labels": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["commodity"],
+            "required": [
+              "commodity"
+            ],
             "properties": {
               "commodity": {
                 "type": "string"
@@ -3180,20 +3753,34 @@
             "type": "string"
           },
           "commodity_id": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "base_description": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "value_kind": {
             "type": "string",
-            "enum": ["index"]
+            "enum": [
+              "index"
+            ]
           },
           "first_month": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_month": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observations": {
             "type": "integer"
@@ -3218,7 +3805,9 @@
           },
           "granularity": {
             "type": "string",
-            "enum": ["wpi_monthly_index"]
+            "enum": [
+              "wpi_monthly_index"
+            ]
           },
           "period_month": {
             "type": "string",
@@ -3229,7 +3818,9 @@
           },
           "value_kind": {
             "type": "string",
-            "enum": ["index"]
+            "enum": [
+              "index"
+            ]
           },
           "provenance": {
             "$ref": "#/components/schemas/Provenance"
@@ -3265,13 +3856,22 @@
             "type": "string"
           },
           "publisher": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "granularity": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "files": {
             "type": "array",
@@ -3301,13 +3901,22 @@
                   "type": "integer"
                 },
                 "dataset_version": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "reported_period_start": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "reported_period_end": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "registered_at": {
                   "type": "string"
@@ -3316,7 +3925,10 @@
             }
           },
           "initial_load": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
             "required": [
               "importer_version",
@@ -3355,12 +3967,22 @@
             "type": "integer"
           },
           "last_completed_run_at": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "observations": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["count", "first_date", "last_date"],
+            "required": [
+              "count",
+              "first_date",
+              "last_date"
+            ],
             "properties": {
               "count": {
                 "type": "integer"
@@ -3378,7 +4000,11 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["code", "statement", "evidence_reference"],
+              "required": [
+                "code",
+                "statement",
+                "evidence_reference"
+              ],
               "properties": {
                 "code": {
                   "type": "string"
@@ -3387,7 +4013,10 @@
                   "type": "string"
                 },
                 "evidence_reference": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -3397,7 +4026,10 @@
       "Unresolved": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["states", "districts"],
+        "required": [
+          "states",
+          "districts"
+        ],
         "properties": {
           "states": {
             "type": "array",
@@ -3420,13 +4052,18 @@
                 },
                 "status": {
                   "type": "string",
-                  "enum": ["unresolved"]
+                  "enum": [
+                    "unresolved"
+                  ]
                 },
                 "rows_quarantined": {
                   "type": "integer"
                 },
                 "note": {
-                  "type": ["string", "null"]
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -3452,7 +4089,9 @@
                 },
                 "status": {
                   "type": "string",
-                  "enum": ["unresolved"]
+                  "enum": [
+                    "unresolved"
+                  ]
                 },
                 "observations": {
                   "type": "integer"
@@ -3468,7 +4107,12 @@
       "CoverageSummary": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["granularities", "registry", "geography", "units"],
+        "required": [
+          "granularities",
+          "registry",
+          "geography",
+          "units"
+        ],
         "properties": {
           "freshness": {
             "type": "object",
@@ -3494,15 +4138,48 @@
                   "fresh_api_updates"
                 ]
               },
-              "is_live": { "type": "boolean", "enum": [false] },
-              "has_verified_api_updates": { "type": "boolean" },
-              "has_fresh_updates": { "type": "boolean" },
-              "stale_after_days": { "type": "integer" },
-              "historical_last_date": { "type": ["string", "null"] },
-              "api_last_date": { "type": ["string", "null"] },
-              "api_age_days": { "type": ["integer", "null"] },
-              "last_api_import_at": { "type": ["string", "null"] },
-              "notice": { "type": "string" }
+              "is_live": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "has_verified_api_updates": {
+                "type": "boolean"
+              },
+              "has_fresh_updates": {
+                "type": "boolean"
+              },
+              "stale_after_days": {
+                "type": "integer"
+              },
+              "historical_last_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "api_last_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "api_age_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "last_api_import_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "notice": {
+                "type": "string"
+              }
             }
           },
           "granularities": {
@@ -3531,10 +4208,16 @@
                     "type": "integer"
                   },
                   "first_date": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "last_date": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "markets": {
                     "type": "integer"
@@ -3562,10 +4245,16 @@
                     "type": "integer"
                   },
                   "first_date": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "last_date": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "states": {
                     "type": "integer"
@@ -3589,10 +4278,16 @@
                     "type": "integer"
                   },
                   "first_month": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "last_month": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "commodities": {
                     "type": "integer"
@@ -3613,10 +4308,16 @@
                     "type": "integer"
                   },
                   "first_month": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "last_month": {
-                    "type": ["string", "null"]
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "series": {
                     "type": "integer"
@@ -3686,7 +4387,12 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["code", "label", "dimension", "kg_per_unit"],
+              "required": [
+                "code",
+                "label",
+                "dimension",
+                "kg_per_unit"
+              ],
               "properties": {
                 "code": {
                   "type": "string"
@@ -3696,10 +4402,16 @@
                 },
                 "dimension": {
                   "type": "string",
-                  "enum": ["mass", "count"]
+                  "enum": [
+                    "mass",
+                    "count"
+                  ]
                 },
                 "kg_per_unit": {
-                  "type": ["number", "null"]
+                  "type": [
+                    "number",
+                    "null"
+                  ]
                 }
               }
             }
@@ -3709,7 +4421,11 @@
       "StateList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3728,7 +4444,11 @@
       "DistrictList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3747,7 +4467,11 @@
       "CommodityList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3766,7 +4490,11 @@
       "MarketList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3785,7 +4513,11 @@
       "MandiPriceList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3804,7 +4536,11 @@
       "StatePriceList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3823,7 +4559,11 @@
       "NationalPriceList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3842,7 +4582,11 @@
       "WpiSeriesList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3861,12 +4605,20 @@
       "WpiObservationList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["series", "data", "pagination", "meta"],
+        "required": [
+          "series",
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "series": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["id", "item_label"],
+            "required": [
+              "id",
+              "item_label"
+            ],
             "properties": {
               "id": {
                 "type": "string",
@@ -3894,7 +4646,10 @@
       "CommodityResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
           "data": {
             "$ref": "#/components/schemas/CommodityDetail"
@@ -3907,7 +4662,10 @@
       "MarketResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
           "data": {
             "$ref": "#/components/schemas/MarketDetail"
@@ -3920,7 +4678,10 @@
       "SourceList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -3936,7 +4697,10 @@
       "UnresolvedResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
           "data": {
             "$ref": "#/components/schemas/Unresolved"
@@ -3949,7 +4713,10 @@
       "CoverageResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
           "data": {
             "$ref": "#/components/schemas/CoverageSummary"
@@ -3991,7 +4758,9 @@
           },
           "granularity": {
             "type": "string",
-            "enum": ["mandi_daily"]
+            "enum": [
+              "mandi_daily"
+            ]
           },
           "observed_date": {
             "type": "string",
@@ -4019,7 +4788,10 @@
               },
               "district_status": {
                 "type": "string",
-                "enum": ["resolved", "unresolved"]
+                "enum": [
+                  "resolved",
+                  "unresolved"
+                ]
               }
             }
           },
@@ -4027,9 +4799,15 @@
             "$ref": "#/components/schemas/StateMapping"
           },
           "district": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["id", "name"],
+            "required": [
+              "id",
+              "name"
+            ],
             "properties": {
               "id": {
                 "type": "string",
@@ -4044,29 +4822,53 @@
             "$ref": "#/components/schemas/Ref"
           },
           "variety": {
-            "type": ["object", "null"],
+            "type": [
+              "object",
+              "null"
+            ],
             "additionalProperties": false,
-            "required": ["id", "label"],
+            "required": [
+              "id",
+              "label"
+            ],
             "properties": {
               "id": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "label": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
           "grade": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "min_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "max_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "modal_price": {
-            "type": ["number", "null"]
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "price_currency": {
             "type": "string"
@@ -4075,16 +4877,27 @@
             "type": "string"
           },
           "source_price_unit_label": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "unit_basis": {
             "type": "string",
-            "enum": ["assumed_from_documentation", "source_stated"]
+            "enum": [
+              "assumed_from_documentation",
+              "source_stated"
+            ]
           },
           "source_labels": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["state", "district", "market", "commodity"],
+            "required": [
+              "state",
+              "district",
+              "market",
+              "commodity"
+            ],
             "properties": {
               "state": {
                 "type": "string"
@@ -4129,16 +4942,57 @@
               "unavailable_reason"
             ],
             "properties": {
-              "modal_price": { "type": ["number", "null"] },
-              "min_price": { "type": ["number", "null"] },
-              "max_price": { "type": ["number", "null"] },
-              "quote_count": { "type": "integer", "minimum": 0 },
-              "total_raw_quotes": { "type": "integer", "minimum": 0 },
-              "screened_outlier_count": { "type": "integer", "minimum": 0 },
-              "spread_pct": { "type": ["number", "null"] },
-              "high_intraday_dispersion": { "type": "boolean" },
-              "method": { "type": "string", "enum": ["causal_screened_daily_median"] },
-              "unavailable_reason": { "type": ["string", "null"] }
+              "modal_price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "min_price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "max_price": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "quote_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "total_raw_quotes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "screened_outlier_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "spread_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "high_intraday_dispersion": {
+                "type": "boolean"
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "causal_screened_daily_median"
+                ]
+              },
+              "unavailable_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             },
             "description": "Unified causal anomaly-screened daily median representative price across mandi_observations and valid observation_conflicts for this market and date."
           }
@@ -4167,22 +5021,30 @@
         "properties": {
           "data_status": {
             "type": "string",
-            "enum": ["historical_snapshot"]
+            "enum": [
+              "historical_snapshot"
+            ]
           },
           "is_live": {
             "type": "boolean",
-            "enum": [false]
+            "enum": [
+              false
+            ]
           },
           "notice": {
             "type": "string"
           },
           "granularity": {
             "type": "string",
-            "enum": ["mandi_daily"]
+            "enum": [
+              "mandi_daily"
+            ]
           },
           "endpoint": {
             "type": "string",
-            "enum": ["latest_observation_per_mandi"]
+            "enum": [
+              "latest_observation_per_mandi"
+            ]
           },
           "scope": {
             "type": "string"
@@ -4204,7 +5066,10 @@
             "description": "When this request was served (the request date), unrelated to any observation date."
           },
           "reference_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
             "description": "Newest observation date among the mandis matching the commodity and filters; null when none match."
           },
@@ -4214,16 +5079,26 @@
           "filters": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["commodity_id", "state_id", "district_id"],
+            "required": [
+              "commodity_id",
+              "state_id",
+              "district_id"
+            ],
             "properties": {
               "commodity_id": {
                 "type": "string"
               },
               "state_id": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "district_id": {
-                "type": ["string", "null"]
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             }
           },
@@ -4241,7 +5116,11 @@
       "LatestMandiPriceList": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
@@ -4260,10 +5139,17 @@
       "MandiPriceSummarySource": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["code", "name"],
+        "required": [
+          "code",
+          "name"
+        ],
         "properties": {
-          "code": { "type": "string" },
-          "name": { "type": "string" }
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
         }
       },
       "MandiPriceSummaryStats": {
@@ -4295,37 +5181,104 @@
             "description": "Distinct markets with at least one matching observation row in the selected scope and date window."
           },
           "avg_modal_price": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "description": "Unweighted arithmetic mean of non-null modal_price values; null when empty or mixed_units is true."
           },
           "representative_modal_price": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "description": "Causal anomaly-screened daily median modal price (INR 100-15,000/qtl, trailing 0.20x-5.0x check, PERCENTILE_CONT(0.5)) across mandi_observations and valid observation_conflicts."
           },
-          "representative_min_price": { "type": ["number", "null"] },
-          "representative_max_price": { "type": ["number", "null"] },
-          "quote_count": { "type": "integer", "minimum": 0 },
-          "screened_outlier_count": { "type": "integer", "minimum": 0 },
-          "high_dispersion_days": { "type": "integer", "minimum": 0 },
-          "max_intraday_spread_pct": { "type": ["number", "null"] },
-          "high_intraday_dispersion": { "type": "boolean" },
+          "representative_min_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "representative_max_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "quote_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "screened_outlier_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "high_dispersion_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_intraday_spread_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "high_intraday_dispersion": {
+            "type": "boolean"
+          },
           "min_price": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "description": "Minimum observed min_price in the window; null when empty or mixed_units is true."
           },
           "max_price": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "description": "Maximum observed max_price in the window; null when empty or mixed_units is true."
           },
-          "first_observed_date": { "type": ["string", "null"] },
-          "last_observed_date": { "type": ["string", "null"] },
-          "price_currency": { "type": ["string", "null"] },
-          "price_unit": { "type": ["string", "null"] },
-          "unit_basis": { "type": ["string", "null"] },
-          "mixed_units": { "type": "boolean" },
+          "first_observed_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_observed_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mixed_units": {
+            "type": "boolean"
+          },
           "sources": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/MandiPriceSummarySource" }
+            "items": {
+              "$ref": "#/components/schemas/MandiPriceSummarySource"
+            }
           }
         }
       },
@@ -4346,11 +5299,24 @@
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "avg_modal_price": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "description": "Unweighted arithmetic mean of non-null modal_price values on that date; null when no modal_price is present or mixed_units is true."
           },
-          "min_price": { "type": ["number", "null"] },
-          "max_price": { "type": ["number", "null"] },
+          "min_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "observation_count": {
             "type": "integer",
             "minimum": 0,
@@ -4362,24 +5328,47 @@
             "description": "Distinct markets with at least one matching observation row on that date."
           },
           "representative_modal_price": {
-            "type": ["number", "null"],
+            "type": [
+              "number",
+              "null"
+            ],
             "description": "Causal anomaly-screened daily median modal price on that date."
           },
-          "quote_count": { "type": "integer", "minimum": 0 },
-          "screened_outlier_count": { "type": "integer", "minimum": 0 },
-          "spread_pct": { "type": ["number", "null"] },
-          "high_intraday_dispersion": { "type": "boolean" }
+          "quote_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "screened_outlier_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "spread_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "high_intraday_dispersion": {
+            "type": "boolean"
+          }
         }
       },
       "MandiPriceSummaryData": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["summary", "series"],
+        "required": [
+          "summary",
+          "series"
+        ],
         "properties": {
-          "summary": { "$ref": "#/components/schemas/MandiPriceSummaryStats" },
+          "summary": {
+            "$ref": "#/components/schemas/MandiPriceSummaryStats"
+          },
           "series": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/MandiPriceSummaryPoint" }
+            "items": {
+              "$ref": "#/components/schemas/MandiPriceSummaryPoint"
+            }
           }
         }
       },
@@ -4397,18 +5386,47 @@
           "aggregation_note"
         ],
         "properties": {
-          "data_status": { "type": "string", "enum": ["historical_snapshot"] },
-          "is_live": { "type": "boolean", "enum": [false] },
-          "notice": { "type": "string" },
-          "granularity": { "type": "string", "enum": ["mandi_daily"] },
-          "endpoint": { "type": "string", "enum": ["mandi_price_summary"] },
+          "data_status": {
+            "type": "string",
+            "enum": [
+              "historical_snapshot"
+            ]
+          },
+          "is_live": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "mandi_daily"
+            ]
+          },
+          "endpoint": {
+            "type": "string",
+            "enum": [
+              "mandi_price_summary"
+            ]
+          },
           "window": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["from", "to"],
+            "required": [
+              "from",
+              "to"
+            ],
             "properties": {
-              "from": { "type": "string" },
-              "to": { "type": "string" }
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
             }
           },
           "filters": {
@@ -4422,37 +5440,93 @@
               "district_status"
             ],
             "properties": {
-              "commodity_id": { "type": "string" },
-              "state_id": { "type": ["string", "null"] },
-              "district_id": { "type": ["string", "null"] },
-              "market_id": { "type": ["string", "null"] },
-              "district_status": { "type": ["string", "null"] }
+              "commodity_id": {
+                "type": "string"
+              },
+              "state_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "district_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "market_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "district_status": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           },
-          "aggregation_note": { "type": "string" },
-          "unit_note": { "type": "string" },
-          "geography_reference": { "type": "object" },
-          "market_verification": { "type": "string" }
+          "aggregation_note": {
+            "type": "string"
+          },
+          "unit_note": {
+            "type": "string"
+          },
+          "geography_reference": {
+            "type": "object"
+          },
+          "market_verification": {
+            "type": "string"
+          }
         }
       },
       "MandiPriceSummaryResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
-          "data": { "$ref": "#/components/schemas/MandiPriceSummaryData" },
-          "meta": { "$ref": "#/components/schemas/MandiPriceSummaryMeta" }
+          "data": {
+            "$ref": "#/components/schemas/MandiPriceSummaryData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/MandiPriceSummaryMeta"
+          }
         }
       },
       "MandiForecastUnit": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["price_currency", "price_unit", "unit_basis", "unit_note"],
+        "required": [
+          "price_currency",
+          "price_unit",
+          "unit_basis",
+          "unit_note"
+        ],
         "properties": {
-          "price_currency": { "type": ["string", "null"] },
-          "price_unit": { "type": ["string", "null"] },
-          "unit_basis": { "type": "string" },
-          "unit_note": { "type": "string" }
+          "price_currency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "price_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit_basis": {
+            "type": "string"
+          },
+          "unit_note": {
+            "type": "string"
+          }
         }
       },
       "MandiForecastEligibility": {
@@ -4476,40 +5550,121 @@
           "reasons"
         ],
         "properties": {
-          "eligible": { "type": "boolean" },
-          "supported_commodity": { "type": "boolean" },
-          "unit_consistent": { "type": "boolean" },
-          "observed_days": { "type": "integer", "minimum": 0 },
-          "min_observed_days_required": { "type": "integer", "minimum": 0 },
-          "span_days": { "type": "integer", "minimum": 0 },
-          "coverage_ratio": { "type": "number" },
-          "min_coverage_ratio_required": { "type": "number" },
-          "max_gap_days": { "type": "integer", "minimum": 0 },
-          "max_gap_days_allowed": { "type": "integer", "minimum": 0 },
-          "total_input_rows": { "type": "integer", "minimum": 0 },
-          "valid_rows": { "type": "integer", "minimum": 0 },
-          "excluded_non_positive_rows": { "type": "integer", "minimum": 0 },
-          "screened_unit_anomaly_rows": { "type": "integer", "minimum": 0 },
-          "reasons": { "type": "array", "items": { "type": "string" } },
-          "contiguous_regimes_count": { "type": "integer", "minimum": 0 },
-          "active_regime": { "type": ["string", "null"], "enum": ["historical", "recent", null] }
+          "eligible": {
+            "type": "boolean"
+          },
+          "supported_commodity": {
+            "type": "boolean"
+          },
+          "unit_consistent": {
+            "type": "boolean"
+          },
+          "observed_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "min_observed_days_required": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "span_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "coverage_ratio": {
+            "type": "number"
+          },
+          "min_coverage_ratio_required": {
+            "type": "number"
+          },
+          "max_gap_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_gap_days_allowed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total_input_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "excluded_non_positive_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "screened_unit_anomaly_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contiguous_regimes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_regime": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "historical",
+              "recent",
+              null
+            ]
+          }
         }
       },
       "MandiForecastActualPoint": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["observed_date", "modal_price", "raw_row_count"],
+        "required": [
+          "observed_date",
+          "modal_price",
+          "raw_row_count"
+        ],
         "properties": {
           "observed_date": {
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
-          "modal_price": { "type": "number" },
-          "raw_row_count": { "type": "integer", "minimum": 1 },
-          "min_price": { "type": ["number", "null"] },
-          "max_price": { "type": ["number", "null"] },
-          "spread_pct": { "type": ["number", "null"] },
-          "high_intraday_dispersion": { "type": "boolean" }
+          "modal_price": {
+            "type": "number"
+          },
+          "raw_row_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "min_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "max_price": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "spread_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "high_intraday_dispersion": {
+            "type": "boolean"
+          }
         }
       },
       "MandiForecastActuals": {
@@ -4525,20 +5680,33 @@
         "properties": {
           "aggregation": {
             "type": "string",
-            "enum": ["daily_median_modal_price"]
+            "enum": [
+              "daily_median_modal_price"
+            ]
           },
           "first_observed_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "last_observed_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
-          "observed_days_count": { "type": "integer", "minimum": 0 },
+          "observed_days_count": {
+            "type": "integer",
+            "minimum": 0
+          },
           "series": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/MandiForecastActualPoint" }
+            "items": {
+              "$ref": "#/components/schemas/MandiForecastActualPoint"
+            }
           }
         }
       },
@@ -4559,16 +5727,43 @@
         "properties": {
           "model_id": {
             "type": "string",
-            "enum": ["persistence", "rolling_7d_median"]
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ]
           },
-          "evaluated_count": { "type": "integer", "minimum": 0 },
-          "target_availability_pct": { "type": "number" },
-          "mae": { "type": "number" },
-          "rmse": { "type": "number" },
-          "wape_pct": { "type": "number" },
-          "pi80_evaluated_count": { "type": "integer", "minimum": 0 },
-          "pi80_coverage_pct": { "type": ["number", "null"] },
-          "pi80_mean_width": { "type": ["number", "null"] }
+          "evaluated_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target_availability_pct": {
+            "type": "number"
+          },
+          "mae": {
+            "type": "number"
+          },
+          "rmse": {
+            "type": "number"
+          },
+          "wape_pct": {
+            "type": "number"
+          },
+          "pi80_evaluated_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pi80_coverage_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "pi80_mean_width": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
         }
       },
       "MandiForecastHorizonComparison": {
@@ -4581,10 +5776,20 @@
           "rolling_7d_median"
         ],
         "properties": {
-          "horizon_days": { "type": "integer", "enum": [1, 3, 7] },
+          "horizon_days": {
+            "type": "integer",
+            "enum": [
+              1,
+              3,
+              7
+            ]
+          },
           "selected_model": {
             "type": "string",
-            "enum": ["persistence", "rolling_7d_median"]
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ]
           },
           "persistence": {
             "$ref": "#/components/schemas/MandiForecastMetrics"
@@ -4608,29 +5813,59 @@
           "backtest"
         ],
         "properties": {
-          "horizon_days": { "type": "integer", "enum": [1, 3, 7] },
+          "horizon_days": {
+            "type": "integer",
+            "enum": [
+              1,
+              3,
+              7
+            ]
+          },
           "target_date": {
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
-          "point_price": { "type": "number" },
-          "lower_price": { "type": "number" },
-          "upper_price": { "type": "number" },
-          "interval_half_width": { "type": "number" },
+          "point_price": {
+            "type": "number"
+          },
+          "lower_price": {
+            "type": "number"
+          },
+          "upper_price": {
+            "type": "number"
+          },
+          "interval_half_width": {
+            "type": "number"
+          },
           "selected_model": {
             "type": "string",
-            "enum": ["persistence", "rolling_7d_median"]
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ]
           },
-          "backtest": { "$ref": "#/components/schemas/MandiForecastMetrics" }
+          "backtest": {
+            "$ref": "#/components/schemas/MandiForecastMetrics"
+          }
         }
       },
       "MandiForecastBacktestSummary": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["warmup_days", "calibration_window", "horizons"],
+        "required": [
+          "warmup_days",
+          "calibration_window",
+          "horizons"
+        ],
         "properties": {
-          "warmup_days": { "type": "integer", "minimum": 0 },
-          "calibration_window": { "type": "integer", "minimum": 0 },
+          "warmup_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "calibration_window": {
+            "type": "integer",
+            "minimum": 0
+          },
           "horizons": {
             "type": "array",
             "items": {
@@ -4640,7 +5875,10 @@
         }
       },
       "MandiForecastBlock": {
-        "type": ["object", "null"],
+        "type": [
+          "object",
+          "null"
+        ],
         "additionalProperties": false,
         "required": [
           "cutoff_date",
@@ -4660,42 +5898,75 @@
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
-          "is_live_forecast": { "type": "boolean", "enum": [false] },
+          "is_live_forecast": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
           "dataset_last_observed_date": {
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "regime": {
             "type": "string",
-            "enum": ["historical", "recent"]
+            "enum": [
+              "historical",
+              "recent"
+            ]
           },
           "regime_start_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "regime_end_date": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "separated_recent_observed_days": {
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1
           },
           "selected_model": {
             "type": "string",
-            "enum": ["persistence", "rolling_7d_median"]
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ]
           },
-          "selection_reason": { "type": "string" },
-          "model_version": { "type": "string" },
-          "generated_at": { "type": "string", "format": "date-time" },
-          "interval_level": { "type": "number" },
+          "selection_reason": {
+            "type": "string"
+          },
+          "model_version": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "interval_level": {
+            "type": "number"
+          },
           "interval_method": {
             "type": "string",
-            "enum": ["causal_empirical_conformal_residuals"]
+            "enum": [
+              "causal_empirical_conformal_residuals"
+            ]
           },
           "points": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/MandiForecastPoint" }
+            "items": {
+              "$ref": "#/components/schemas/MandiForecastPoint"
+            }
           },
           "backtest_summary": {
             "$ref": "#/components/schemas/MandiForecastBacktestSummary"
@@ -4717,40 +5988,93 @@
           "disclosures"
         ],
         "properties": {
-          "status": { "type": "string", "enum": ["available", "unavailable"] },
-          "reason": { "type": ["string", "null"] },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "commodity": {
             "type": "object",
-            "required": ["id", "name"],
+            "required": [
+              "id",
+              "name"
+            ],
             "properties": {
-              "id": { "type": ["string", "null"] },
-              "name": { "type": "string" }
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
             }
           },
           "market": {
             "type": "object",
-            "required": ["id", "name"],
+            "required": [
+              "id",
+              "name"
+            ],
             "properties": {
-              "id": { "type": ["string", "null"] },
-              "name": { "type": "string" },
-              "state_name": { "type": ["string", "null"] },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "state_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "verification_status": {
                 "type": "string",
-                "enum": ["unverified", "verified"]
+                "enum": [
+                  "unverified",
+                  "verified"
+                ]
               },
               "district_status": {
                 "type": "string",
-                "enum": ["resolved", "unresolved"]
+                "enum": [
+                  "resolved",
+                  "unresolved"
+                ]
               }
             }
           },
-          "unit": { "$ref": "#/components/schemas/MandiForecastUnit" },
+          "unit": {
+            "$ref": "#/components/schemas/MandiForecastUnit"
+          },
           "eligibility": {
             "$ref": "#/components/schemas/MandiForecastEligibility"
           },
-          "actuals": { "$ref": "#/components/schemas/MandiForecastActuals" },
-          "forecast": { "$ref": "#/components/schemas/MandiForecastBlock" },
-          "disclosures": { "type": "array", "items": { "type": "string" } }
+          "actuals": {
+            "$ref": "#/components/schemas/MandiForecastActuals"
+          },
+          "forecast": {
+            "$ref": "#/components/schemas/MandiForecastBlock"
+          },
+          "disclosures": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       },
       "MandiForecastMeta": {
@@ -4765,14 +6089,42 @@
           "filters"
         ],
         "properties": {
-          "data_status": { "type": "string", "enum": ["historical_snapshot"] },
-          "is_live": { "type": "boolean", "enum": [false] },
-          "notice": { "type": "string" },
-          "granularity": { "type": "string", "enum": ["mandi_daily"] },
-          "endpoint": { "type": "string", "enum": ["mandi_modal_forecast"] },
-          "unit_note": { "type": "string" },
-          "geography_reference": { "type": "object" },
-          "market_verification": { "type": "string" },
+          "data_status": {
+            "type": "string",
+            "enum": [
+              "historical_snapshot"
+            ]
+          },
+          "is_live": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "mandi_daily"
+            ]
+          },
+          "endpoint": {
+            "type": "string",
+            "enum": [
+              "mandi_modal_forecast"
+            ]
+          },
+          "unit_note": {
+            "type": "string"
+          },
+          "geography_reference": {
+            "type": "object"
+          },
+          "market_verification": {
+            "type": "string"
+          },
           "filters": {
             "type": "object",
             "additionalProperties": false,
@@ -4784,11 +6136,28 @@
               "window_days"
             ],
             "properties": {
-              "commodity_id": { "type": "string" },
-              "market_id": { "type": "string" },
-              "horizons": { "type": "array", "items": { "type": "integer" } },
-              "as_of_date": { "type": ["string", "null"] },
-              "window_days": { "type": "integer", "minimum": 7 }
+              "commodity_id": {
+                "type": "string"
+              },
+              "market_id": {
+                "type": "string"
+              },
+              "horizons": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "as_of_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "window_days": {
+                "type": "integer",
+                "minimum": 7
+              }
             }
           }
         }
@@ -4796,18 +6165,32 @@
       "MandiForecastResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
-          "data": { "$ref": "#/components/schemas/MandiForecastData" },
-          "meta": { "$ref": "#/components/schemas/MandiForecastMeta" }
+          "data": {
+            "$ref": "#/components/schemas/MandiForecastData"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/MandiForecastMeta"
+          }
         }
       },
       "EligibleForecastMarketItem": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["commodity", "market", "eligibility", "selected_model"],
+        "required": [
+          "commodity",
+          "market",
+          "eligibility",
+          "selected_model"
+        ],
         "properties": {
-          "commodity": { "$ref": "#/components/schemas/Ref" },
+          "commodity": {
+            "$ref": "#/components/schemas/Ref"
+          },
           "market": {
             "type": "object",
             "additionalProperties": false,
@@ -4824,18 +6207,35 @@
                 "type": "string",
                 "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
               },
-              "name": { "type": "string" },
-              "state": { "$ref": "#/components/schemas/Ref" },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "$ref": "#/components/schemas/Ref"
+              },
               "district": {
-                "oneOf": [{ "$ref": "#/components/schemas/Ref" }, { "type": "null" }]
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Ref"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "verification_status": {
                 "type": "string",
-                "enum": ["unverified", "verified"]
+                "enum": [
+                  "unverified",
+                  "verified"
+                ]
               },
               "district_status": {
                 "type": "string",
-                "enum": ["resolved", "unresolved"]
+                "enum": [
+                  "resolved",
+                  "unresolved"
+                ]
               }
             }
           },
@@ -4851,15 +6251,29 @@
               "cutoff_date"
             ],
             "properties": {
-              "observed_days": { "type": "integer", "minimum": 365 },
-              "coverage_ratio": { "type": "number" },
-              "max_gap_days": { "type": "integer", "minimum": 0 },
+              "observed_days": {
+                "type": "integer",
+                "minimum": 365
+              },
+              "coverage_ratio": {
+                "type": "number"
+              },
+              "max_gap_days": {
+                "type": "integer",
+                "minimum": 0
+              },
               "first_observed_date": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               },
               "last_observed_date": {
-                "type": ["string", "null"],
+                "type": [
+                  "string",
+                  "null"
+                ],
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
               },
               "cutoff_date": {
@@ -4868,13 +6282,19 @@
               },
               "regime": {
                 "type": "string",
-                "enum": ["historical", "recent"]
+                "enum": [
+                  "historical",
+                  "recent"
+                ]
               }
             }
           },
           "selected_model": {
             "type": "string",
-            "enum": ["persistence", "rolling_7d_median"]
+            "enum": [
+              "persistence",
+              "rolling_7d_median"
+            ]
           }
         }
       },
@@ -4892,43 +6312,107 @@
           "filters"
         ],
         "properties": {
-          "data_status": { "type": "string", "enum": ["historical_snapshot"] },
-          "is_live": { "type": "boolean", "enum": [false] },
-          "notice": { "type": "string" },
-          "granularity": { "type": "string", "enum": ["mandi_daily"] },
-          "endpoint": { "type": "string", "enum": ["eligible_forecast_markets"] },
-          "unit_note": { "type": "string" },
-          "geography_reference": { "type": "object" },
-          "market_verification": { "type": "string" },
+          "data_status": {
+            "type": "string",
+            "enum": [
+              "historical_snapshot"
+            ]
+          },
+          "is_live": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "notice": {
+            "type": "string"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "mandi_daily"
+            ]
+          },
+          "endpoint": {
+            "type": "string",
+            "enum": [
+              "eligible_forecast_markets"
+            ]
+          },
+          "unit_note": {
+            "type": "string"
+          },
+          "geography_reference": {
+            "type": "object"
+          },
+          "market_verification": {
+            "type": "string"
+          },
           "supported_commodities": {
             "type": "array",
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           },
           "candidate_states": {
             "type": "array",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id", "name", "candidate_count"],
+              "required": [
+                "id",
+                "name",
+                "candidate_count"
+              ],
               "properties": {
                 "id": {
                   "type": "string",
                   "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
                 },
-                "name": { "type": "string" },
-                "candidate_count": { "type": "integer", "minimum": 1 }
+                "name": {
+                  "type": "string"
+                },
+                "candidate_count": {
+                  "type": "integer",
+                  "minimum": 1
+                }
               }
             }
           },
           "filters": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["commodity_id", "state_id", "district_id", "q"],
+            "required": [
+              "commodity_id",
+              "state_id",
+              "district_id",
+              "q"
+            ],
             "properties": {
-              "commodity_id": { "type": ["string", "null"] },
-              "state_id": { "type": ["string", "null"] },
-              "district_id": { "type": ["string", "null"] },
-              "q": { "type": ["string", "null"] }
+              "commodity_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "district_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "q": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           }
         }
@@ -4936,14 +6420,24 @@
       "EligibleForecastMarketsResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "pagination", "meta"],
+        "required": [
+          "data",
+          "pagination",
+          "meta"
+        ],
         "properties": {
           "data": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/EligibleForecastMarketItem" }
+            "items": {
+              "$ref": "#/components/schemas/EligibleForecastMarketItem"
+            }
           },
-          "pagination": { "$ref": "#/components/schemas/Pagination" },
-          "meta": { "$ref": "#/components/schemas/EligibleForecastMarketsMeta" }
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/EligibleForecastMarketsMeta"
+          }
         }
       },
       "FarmerProfile": {
@@ -4963,7 +6457,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name"],
+                "required": [
+                  "id",
+                  "name"
+                ],
                 "properties": {
                   "id": {
                     "type": "string",
@@ -4984,7 +6481,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name"],
+                "required": [
+                  "id",
+                  "name"
+                ],
                 "properties": {
                   "id": {
                     "type": "string",
@@ -5005,7 +6505,10 @@
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["id", "name"],
+                "required": [
+                  "id",
+                  "name"
+                ],
                 "properties": {
                   "id": {
                     "type": "string",
@@ -5026,7 +6529,10 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id", "name"],
+              "required": [
+                "id",
+                "name"
+              ],
               "properties": {
                 "id": {
                   "type": "string",
@@ -5040,7 +6546,10 @@
             "maxItems": 20
           },
           "updated_at": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time"
           }
         }
@@ -5048,7 +6557,10 @@
       "FarmerProfileResponse": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["data", "meta"],
+        "required": [
+          "data",
+          "meta"
+        ],
         "properties": {
           "data": {
             "$ref": "#/components/schemas/FarmerProfile"
@@ -5056,7 +6568,9 @@
           "meta": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["notice"],
+            "required": [
+              "notice"
+            ],
             "properties": {
               "notice": {
                 "type": "string"
@@ -5068,7 +6582,12 @@
       "FarmerProfileInput": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["state_id", "district_id", "market_id", "commodity_ids"],
+        "required": [
+          "state_id",
+          "district_id",
+          "market_id",
+          "commodity_ids"
+        ],
         "description": "Replaces the whole profile. Every field is required: send null or [] to clear it. Unknown fields (including any uid) are rejected. A district must belong to the state, a mandi to the state and (when its district is known) to the district.",
         "properties": {
           "state_id": {
@@ -5112,6 +6631,214 @@
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
             }
+          }
+        }
+      },
+      "CopilotAskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "question"
+        ],
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Plain-text farmer question (whitespace collapsed, no control chars or HTML tags)."
+          },
+          "commodity_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "state_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "market_ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Up to 5 unique canonical market UUIDs (deduplicated server-side)."
+          }
+        }
+      },
+      "CopilotFact": {
+        "type": "object",
+        "required": [
+          "kind",
+          "label",
+          "sublabel",
+          "value",
+          "meta"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "observed",
+              "ai_forecast"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "sublabel": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "meta": {
+            "type": "string"
+          }
+        }
+      },
+      "CopilotDataSource": {
+        "type": "object",
+        "required": [
+          "endpoint",
+          "label"
+        ],
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "latest_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cutoff_date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_code": {
+            "type": "string"
+          }
+        }
+      },
+      "CopilotSuggestedLink": {
+        "type": "object",
+        "required": [
+          "label",
+          "to"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
+      "CopilotData": {
+        "type": "object",
+        "required": [
+          "mode",
+          "external_llm_used",
+          "is_live",
+          "not_guaranteed",
+          "intent",
+          "answer",
+          "bullets",
+          "facts",
+          "data_sources",
+          "disclosures",
+          "suggested_links"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "const": "deterministic_grounded"
+          },
+          "external_llm_used": {
+            "type": "boolean",
+            "const": false
+          },
+          "is_live": {
+            "type": "boolean",
+            "const": false
+          },
+          "not_guaranteed": {
+            "type": "boolean",
+            "const": true
+          },
+          "intent": {
+            "type": "string",
+            "enum": [
+              "refused",
+              "observed_vs_ai",
+              "eligible_markets",
+              "compare_mandis",
+              "forecast_explain",
+              "freshness_summary",
+              "market_choice_help",
+              "unsupported"
+            ]
+          },
+          "answer": {
+            "type": "string"
+          },
+          "bullets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopilotFact"
+            }
+          },
+          "data_sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopilotDataSource"
+            }
+          },
+          "disclosures": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suggested_links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CopilotSuggestedLink"
+            }
+          }
+        }
+      },
+      "CopilotResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/CopilotData"
           }
         }
       }

@@ -16,16 +16,19 @@ function defaultService() {
 export function AuthProvider({ service = undefined, children }) {
   const resolved = useMemo(() => (service === undefined ? defaultService() : service), [service]);
   const [session, setSession] = useState(
-    /** @type {{ service: import('./firebaseAuth').AuthService | null, user: { maskedPhone: string } | null, known: boolean }} */ ({
+    /** @type {{ service: import('./firebaseAuth').AuthService | null, user: { maskedPhone: string } | null, known: boolean, epoch: number }} */ ({
       service: null,
       user: null,
       known: false,
+      epoch: 0,
     }),
   );
 
   useEffect(() => {
     if (!resolved) return undefined;
-    return resolved.subscribe((user) => setSession({ service: resolved, user, known: true }));
+    return resolved.subscribe((user) =>
+      setSession((prev) => ({ service: resolved, user, known: true, epoch: prev.epoch + 1 })),
+    );
   }, [resolved]);
 
   const value = useMemo(() => {
@@ -35,12 +38,14 @@ export function AuthProvider({ service = undefined, children }) {
         status: 'loading',
         user: null,
         service: resolved,
+        sessionEpoch: session.epoch,
       });
     }
     return /** @type {import('./context').AuthState} */ ({
       status: session.user ? 'signed-in' : 'signed-out',
       user: session.user,
       service: resolved,
+      sessionEpoch: session.epoch,
     });
   }, [resolved, session]);
 
