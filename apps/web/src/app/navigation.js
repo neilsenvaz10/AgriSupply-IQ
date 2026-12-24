@@ -64,7 +64,7 @@ export const NAV_ITEMS = [
     icon: 'compare_arrows',
     path: '/compare',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: null,
   },
   {

@@ -1151,7 +1151,10 @@ describe('first-time user experience clarity (Milestone 10.5)', () => {
     expect(within(rail).getByRole('link', { name: /Price Forecasting/i }).textContent).not.toMatch(
       /Preview/,
     );
-    expect(within(rail).getByRole('link', { name: /Compare Mandis/i }).textContent).toMatch(
+    expect(within(rail).getByRole('link', { name: /Compare Mandis/i }).textContent).not.toMatch(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: /What-If Simulator/i }).textContent).toMatch(
       /Preview/,
     );
   });

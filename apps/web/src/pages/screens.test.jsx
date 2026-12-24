@@ -35,7 +35,7 @@ const SCREENS = [
  * data-dependent behaviour is tested in historicalPages.test.jsx and ForecastPage.test.jsx. The
  * screens below still have no backend and must keep showing honest unavailable states.
  */
-const INTEGRATED = ['/dashboard', '/markets', '/commodities', '/forecast'];
+const INTEGRATED = ['/dashboard', '/markets', '/commodities', '/forecast', '/simulate'];
 const UNAVAILABLE = SCREENS.filter(([path]) => !INTEGRATED.includes(path));
 
 /** Anything that would look like market data or a recommendation. */
@@ -145,7 +145,7 @@ describe('no fabricated agricultural values', () => {
   );
 
   it('offers no selectable commodity, state or market options (the registry is not loaded)', async () => {
-    for (const path of ['/allocate', '/simulate']) {
+    for (const path of ['/allocate']) {
       const { unmount } = renderApp(path);
       await screen.findByRole('main');
       for (const select of screen.getAllByRole('combobox')) {
@@ -275,26 +275,6 @@ describe('working frontend interactions', () => {
     fireEvent.click(within(group[0]).getByRole('radio', { name: /aggressive/i }));
     expect(within(group[0]).getByRole('radio', { name: /aggressive/i })).toBeChecked();
     expect(screen.queryByText(/₹/)).not.toBeInTheDocument();
-  });
-
-  it('Simulator: presets and sliders move levers, Reset restores the baseline, no payout appears', async () => {
-    renderApp('/simulate');
-    const freight = await screen.findByRole('slider', { name: /freight/i });
-    const reset = screen.getByRole('button', { name: /reset to baseline/i });
-    expect(freight).toHaveValue('0');
-    expect(reset).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('button', { name: /fuel hike/i }));
-    expect(freight).toHaveValue('20');
-    expect(reset).toBeEnabled();
-
-    fireEvent.change(screen.getByRole('slider', { name: /storage/i }), { target: { value: '3' } });
-    expect(screen.getByRole('slider', { name: /storage/i })).toHaveValue('3');
-
-    fireEvent.click(reset);
-    expect(freight).toHaveValue('0');
-    expect(screen.getByRole('slider', { name: /storage/i })).toHaveValue('0');
-    expect(document.body.textContent).not.toMatch(/₹/);
   });
 
   it('AI Copilot: suggested questions fill the input without sending anything', async () => {

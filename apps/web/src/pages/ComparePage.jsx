@@ -15,7 +15,6 @@ import {
   InfoBanner,
   LinkButton,
   PageHeader,
-  PreviewBadge,
   UnavailableAction,
 } from '../components/ui/primitives';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -245,7 +244,6 @@ export function ComparePage() {
         icon="compare_arrows"
         title="Mandi Comparison"
         subtitle="Compare 2 to 5 canonical mandis using verified daily median prices, dates, and your own optional costs."
-        badge={<PreviewBadge>Preview — live data connected</PreviewBadge>}
       />
 
       <InfoBanner icon="history">

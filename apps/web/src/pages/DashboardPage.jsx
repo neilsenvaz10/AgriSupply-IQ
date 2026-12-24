@@ -377,7 +377,7 @@ export function DashboardPage() {
               Compare 2 mandis below
             </a>
             <LinkButton to="/compare" icon="route" variant="secondary">
-              Open mandi comparison (cost preview)
+              Open mandi comparison
             </LinkButton>
           </div>
         </div>
@@ -938,7 +938,7 @@ export function DashboardPage() {
               : ''}
             Choose a second mandi from the loaded list to compare historical modal average, min–max
             range, and observation count side-by-side. Transport and spoilage cost estimates remain
-            in the <code>/compare</code> preview.
+            in <code>Compare Mandis</code>.
           </p>
         ) : (
           <DataState
