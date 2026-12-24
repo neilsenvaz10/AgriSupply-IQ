@@ -1386,3 +1386,228 @@ export async function listLatestMandiPrices(c, p) {
     }),
   };
 }
+
+/**
+ * Compares 2 to 5 canonical mandis for a single commodity using each mandi's own latest causal
+ * daily median (`representative_price`), keeping missing mandis explicit and refusing mixed units
+ * when computing cross-mandi spread. Strictly read-only.
+ *
+ * @param {Client} c
+ * @param {{ commodity_id: string, market_ids: string[], as_of_date?: string | null, today_iso?: string }} p
+ */
+export async function compareMandiPrices(c, p) {
+  const [commodity] = await rows(
+    c,
+    `SELECT id, name, commodity_group FROM commodities WHERE id = $1::uuid`,
+    [p.commodity_id],
+  );
+  if (!commodity) return { commodity: null, markets: null, comparison: null };
+
+  const marketRows = await rows(
+    c,
+    `SELECT m.id, m.name, m.status AS market_status, m.disambiguator,
+            m.state_id, s.name AS state_name, m.district_id, d.name AS district_name
+       FROM markets m
+       JOIN states s ON s.id = m.state_id
+       LEFT JOIN districts d ON d.id = m.district_id
+      WHERE m.id = ANY($1::uuid[])`,
+    [p.market_ids],
+  );
+  const marketById = new Map(marketRows.map((r) => [r.id, r]));
+  if (marketById.size !== p.market_ids.length) {
+    return { commodity, markets: null, comparison: null };
+  }
+
+  const latestParams = p.as_of_date
+    ? [p.commodity_id, p.market_ids, p.as_of_date]
+    : [p.commodity_id, p.market_ids];
+  const dateFilter = p.as_of_date ? 'AND x.observed_date <= $3::date' : '';
+  const latestRows = await rows(
+    c,
+    `SELECT u.market_id,
+            o.observed_date::text AS observed_date,
+            o.price_currency, o.price_unit, o.unit_basis,
+            o.is_historical_snapshot, src.code AS source_code,
+            (SELECT count(*)::int FROM mandi_observations x
+              WHERE x.market_id = u.market_id AND x.commodity_id = $1::uuid
+                AND x.observed_date = o.observed_date) AS observations_on_latest_date
+       FROM unnest($2::uuid[]) AS u(market_id)
+       JOIN LATERAL (
+         SELECT x.*
+           FROM mandi_observations x
+          WHERE x.market_id = u.market_id AND x.commodity_id = $1::uuid
+            ${dateFilter}
+          ORDER BY x.observed_date DESC, x.variety_label ASC NULLS LAST, x.grade ASC NULLS LAST, x.id ASC
+          LIMIT 1
+       ) o ON true
+       JOIN data_sources src ON src.id = o.source_id`,
+    latestParams,
+  );
+  const latestByMarket = new Map(latestRows.map((r) => [r.market_id, r]));
+
+  /** @type {Map<string, string>} */
+  const targetDatesByMarket = new Map(latestRows.map((r) => [r.market_id, r.observed_date]));
+  const pricedMarketIds = latestRows.map((r) => r.market_id);
+  const repSqlRows =
+    pricedMarketIds.length > 0
+      ? await rows(
+          c,
+          `WITH pairs AS (
+             SELECT u.market_id, u.latest_date
+               FROM unnest($2::uuid[], $3::date[]) AS u(market_id, latest_date)
+           ),
+           rep_latest_quotes AS (
+             SELECT o.market_id,
+                    o.observed_date::text AS observed_date,
+                    o.modal_price::float8 AS modal_price,
+                    o.min_price::float8 AS min_price,
+                    o.max_price::float8 AS max_price,
+                    o.price_currency,
+                    o.price_unit,
+                    o.unit_basis
+               FROM pairs p
+               JOIN mandi_observations o
+                 ON o.market_id = p.market_id
+                AND o.commodity_id = $1::uuid
+                AND o.observed_date BETWEEN (p.latest_date - INTERVAL '${CAUSAL_LOOKBACK_DAYS} days')::date AND p.latest_date
+             UNION ALL
+             SELECT mo.market_id,
+                    mo.observed_date::text AS observed_date,
+                    (oc.incoming_record->'values'->>'modal_price')::float8 AS modal_price,
+                    CASE WHEN (oc.incoming_record->'values'->>'min_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         THEN (oc.incoming_record->'values'->>'min_price')::float8 END AS min_price,
+                    CASE WHEN (oc.incoming_record->'values'->>'max_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         THEN (oc.incoming_record->'values'->>'max_price')::float8 END AS max_price,
+                    COALESCE(oc.incoming_record->'values'->>'price_currency', mo.price_currency) AS price_currency,
+                    COALESCE(oc.incoming_record->'values'->>'price_unit', mo.price_unit) AS price_unit,
+                    COALESCE(oc.incoming_record->'values'->>'unit_basis', mo.unit_basis) AS unit_basis
+               FROM pairs p
+               JOIN mandi_observations mo
+                 ON mo.market_id = p.market_id
+                AND mo.commodity_id = $1::uuid
+                AND mo.observed_date BETWEEN (p.latest_date - INTERVAL '${CAUSAL_LOOKBACK_DAYS} days')::date AND p.latest_date
+               JOIN observation_conflicts oc
+                 ON oc.mandi_observation_id = mo.id
+                AND oc.fact_type = 'mandi_price'
+                AND oc.status <> 'dismissed'
+              WHERE (oc.incoming_record->'values'->>'modal_price') ~ '^[0-9]+(\\.[0-9]+)?$'
+           )
+           SELECT q.market_id,
+                  q.observed_date,
+                  q.price_currency,
+                  q.price_unit,
+                  q.unit_basis,
+                  array_agg(q.modal_price ORDER BY q.modal_price) AS modals,
+                  array_agg(q.min_price ORDER BY q.modal_price) AS mins,
+                  array_agg(q.max_price ORDER BY q.modal_price) AS maxs,
+                  round((percentile_cont(0.5) WITHIN GROUP (ORDER BY q.modal_price)
+                    FILTER (WHERE q.modal_price BETWEEN 100 AND 15000))::numeric, 2)::float8 AS sql_daily_median
+             FROM rep_latest_quotes q
+            GROUP BY q.market_id, q.observed_date, q.price_currency, q.price_unit, q.unit_basis
+            ORDER BY q.market_id, q.observed_date`,
+          [p.commodity_id, pricedMarketIds, latestRows.map((r) => r.observed_date)],
+        )
+      : [];
+
+  const repByMarket =
+    repSqlRows.length > 0
+      ? computeLatestRepresentativePrices(expandCandidateRows(repSqlRows), targetDatesByMarket)
+      : new Map();
+
+  const daysDiff = (/** @type {string} */ fromIso, /** @type {string} */ toIso) =>
+    Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 864e5);
+
+  const pricedDates = latestRows.map((r) => r.observed_date).sort();
+  const oldestObservedDate = pricedDates.length > 0 ? pricedDates[0] : null;
+  const newestObservedDate = pricedDates.length > 0 ? pricedDates[pricedDates.length - 1] : null;
+  const dateSpanDays =
+    oldestObservedDate && newestObservedDate
+      ? daysDiff(oldestObservedDate, newestObservedDate)
+      : null;
+  const refForStale = p.as_of_date ?? p.today_iso ?? newestObservedDate;
+
+  const markets = p.market_ids.map((id) => {
+    const m = marketById.get(id);
+    const l = latestByMarket.get(id) ?? null;
+    const rep = repByMarket.get(id) ?? null;
+    const ageVsNewest =
+      l && newestObservedDate ? daysDiff(l.observed_date, newestObservedDate) : null;
+    const ageVsRef = l && refForStale ? daysDiff(l.observed_date, refForStale) : null;
+    const staleOver60d = l ? ageVsRef !== null && ageVsRef > 60 : true;
+    return {
+      market: {
+        id: m.id,
+        name: m.name,
+        verification_status: m.market_status,
+        district_status: m.district_id ? 'resolved' : 'unresolved',
+        state: { id: m.state_id, name: m.state_name },
+        district: m.district_id ? { id: m.district_id, name: m.district_name } : null,
+      },
+      latest_price:
+        l && rep
+          ? {
+              observed_date: l.observed_date,
+              representative_modal_price: rep.modal_price,
+              min_price: rep.min_price,
+              max_price: rep.max_price,
+              quote_count: rep.quote_count,
+              screened_outlier_count: rep.screened_outlier_count,
+              spread_pct: rep.spread_pct,
+              high_intraday_dispersion: rep.high_intraday_dispersion,
+              mixed_units: rep.mixed_units,
+              price_currency: rep.price_currency ?? l.price_currency,
+              price_unit: rep.price_unit ?? l.price_unit,
+              unit_basis: rep.unit_basis ?? l.unit_basis,
+              observations_on_latest_date: l.observations_on_latest_date,
+              days_behind_newest: ageVsNewest,
+              stale_over_60d: staleOver60d,
+              source_code: l.source_code,
+              is_historical_snapshot: Boolean(l.is_historical_snapshot),
+            }
+          : null,
+    };
+  });
+
+  const allPriced = markets.filter((item) => item.latest_price !== null);
+  const pricedWithRep = allPriced.filter(
+    (item) => item.latest_price && item.latest_price.representative_modal_price !== null,
+  );
+  const unitKeys = new Set(
+    allPriced.map(
+      (item) =>
+        `${item.latest_price?.mixed_units ? 'mixed' : ''}|${item.latest_price?.price_currency ?? ''}|${item.latest_price?.price_unit ?? ''}|${item.latest_price?.unit_basis ?? ''}`,
+    ),
+  );
+  const hasMixedEntry = allPriced.some((item) => item.latest_price?.mixed_units);
+  const unitCompatible = !hasMixedEntry && unitKeys.size <= 1;
+  const values = unitCompatible
+    ? pricedWithRep
+        .map((item) => /** @type {number} */ (item.latest_price?.representative_modal_price))
+        .filter((v) => Number.isFinite(v))
+    : [];
+  const minVal = values.length >= 2 ? Math.min(...values) : null;
+  const maxVal = values.length >= 2 ? Math.max(...values) : null;
+  const spreadInr =
+    minVal !== null && maxVal !== null ? Math.round((maxVal - minVal) * 100) / 100 : null;
+  const spreadPct =
+    spreadInr !== null && minVal !== null && minVal > 0
+      ? Math.round((spreadInr / minVal) * 10000) / 100
+      : null;
+
+  return {
+    commodity: { id: commodity.id, name: commodity.name },
+    markets,
+    comparison: {
+      requested_market_count: p.market_ids.length,
+      priced_market_count: pricedWithRep.length,
+      unit_compatible: unitCompatible,
+      mixed_units: !unitCompatible,
+      oldest_observed_date: oldestObservedDate,
+      newest_observed_date: newestObservedDate,
+      date_span_days: dateSpanDays,
+      dates_differ_over_3d: dateSpanDays !== null && dateSpanDays > 3,
+      price_spread_inr: spreadInr,
+      price_spread_pct: spreadPct,
+    },
+  };
+}

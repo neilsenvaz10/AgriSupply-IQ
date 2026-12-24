@@ -415,32 +415,102 @@ export function persistImmutableOgdBatch({
   };
 }
 
+const STRICT_UTC_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
 /**
- * Loads a previously persisted complete, non-truncated immutable OGD batch from `snapshotDir`
- * after verifying SHA-256 checksums of both the raw JSON file and CSV snapshot.
+ * Parses a strict ISO-8601 UTC timestamp string into epoch milliseconds, or throws fail-closed.
+ *
+ * @param {unknown} value
+ * @param {string} label
+ */
+function parseManifestTimestampMs(value, label) {
+  if (typeof value !== 'string' || !STRICT_UTC_ISO_RE.test(value)) {
+    throw new Error(`Invalid immutable OGD manifest timestamp in ${label}: expected UTC ISO-8601.`);
+  }
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) {
+    throw new Error(`Unparseable immutable OGD manifest timestamp in ${label}.`);
+  }
+  return ms;
+}
+
+/**
+ * Loads the newest complete, non-truncated immutable OGD batch from `snapshotDir` ordered by
+ * validated `fetchedAtUtc` (never filename order), after verifying SHA-256 checksums of both the
+ * raw JSON file and CSV snapshot. Fails closed on invalid/ambiguous manifests, missing referenced
+ * files, or checksum mismatches — never falling back to an older snapshot.
  *
  * @param {{ snapshotDir: string, resourceId: string, commodity: string, isoDate: string }} params
  */
 export function loadVerifiedOgdSnapshot({ snapshotDir, resourceId, commodity, isoDate }) {
-  const resourceShort = resourceId.toLowerCase().slice(0, 8);
+  const resourceLower = resourceId.toLowerCase();
+  const resourceShort = resourceLower.slice(0, 8);
   const dir = join(snapshotDir, resourceShort, isoDate);
   if (!existsSync(dir)) return null;
   const prefix = `ogd-${resourceShort}-${slug(commodity)}-${isoDate}-`;
-  const manifestFile = readdirSync(dir)
+  const manifestFiles = readdirSync(dir)
     .filter((f) => f.startsWith(prefix) && f.endsWith('.manifest.json'))
-    .sort()
-    .pop();
-  if (!manifestFile) return null;
+    .sort();
+  if (manifestFiles.length === 0) return null;
 
-  const manifestPath = join(dir, manifestFile);
-  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-  if (manifest.completionStatus !== 'complete' || manifest.truncated) return null;
-  if (manifest.resourceId !== resourceId.toLowerCase() || manifest.commodity !== commodity)
-    return null;
+  /** @type {Array<{ manifestFile: string, manifestPath: string, manifest: any, fetchedAtMs: number }>} */
+  const candidates = [];
+  for (const manifestFile of manifestFiles) {
+    const manifestPath = join(dir, manifestFile);
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    } catch {
+      throw new Error(`Invalid JSON in immutable OGD manifest ${manifestFile} (${dir}).`);
+    }
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+      throw new Error(`Malformed immutable OGD manifest ${manifestFile} (${dir}).`);
+    }
+    if (manifest.resourceId !== resourceLower || manifest.commodity !== commodity) continue;
+    if (manifest.completionStatus !== 'complete' || manifest.truncated) continue;
+    const fetchedAtMs = parseManifestTimestampMs(manifest.fetchedAtUtc, manifestFile);
+    if (
+      typeof manifest.rawJsonFileName !== 'string' ||
+      !manifest.rawJsonFileName.trim() ||
+      typeof manifest.snapshotCsvFileName !== 'string' ||
+      !manifest.snapshotCsvFileName.trim() ||
+      typeof manifest.rawJsonSha256 !== 'string' ||
+      !manifest.rawJsonSha256.trim() ||
+      typeof manifest.snapshotCsvSha256 !== 'string' ||
+      !manifest.snapshotCsvSha256.trim()
+    ) {
+      throw new Error(`Incomplete immutable OGD manifest metadata in ${manifestFile} (${dir}).`);
+    }
+    candidates.push({ manifestFile, manifestPath, manifest, fetchedAtMs });
+  }
+  if (candidates.length === 0) return null;
 
+  candidates.sort((a, b) => {
+    if (b.fetchedAtMs !== a.fetchedAtMs) return b.fetchedAtMs - a.fetchedAtMs;
+    return b.manifestFile.localeCompare(a.manifestFile);
+  });
+
+  const newest = candidates[0];
+  const tiedAtNewest = candidates.filter((c) => c.fetchedAtMs === newest.fetchedAtMs);
+  if (tiedAtNewest.length > 1) {
+    const distinctDigests = new Set(
+      tiedAtNewest.map((c) => `${c.manifest.rawJsonSha256}|${c.manifest.snapshotCsvSha256}`),
+    );
+    if (distinctDigests.size > 1) {
+      throw new Error(
+        `Ambiguous immutable OGD manifests in ${dir}: multiple distinct manifests share fetchedAtUtc ${newest.manifest.fetchedAtUtc}.`,
+      );
+    }
+  }
+
+  const { manifestPath, manifest } = newest;
   const rawPath = join(dir, manifest.rawJsonFileName);
   const csvPath = join(dir, manifest.snapshotCsvFileName);
-  if (!existsSync(rawPath) || !existsSync(csvPath)) return null;
+  if (!existsSync(rawPath) || !existsSync(csvPath)) {
+    throw new Error(
+      `Missing immutable OGD snapshot file(s) referenced by newest manifest ${newest.manifestFile} (${dir}).`,
+    );
+  }
 
   const rawSha = sha256(readFileSync(rawPath, 'utf8'));
   const csvSha = sha256(readFileSync(csvPath, 'utf8'));

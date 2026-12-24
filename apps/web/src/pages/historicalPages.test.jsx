@@ -1186,10 +1186,10 @@ describe('first-time user experience clarity (Milestone 10.5)', () => {
     expect(within(chartFigure).getByText(/Observed 18 Mar 2024: ₹2,100/i)).toBeVisible();
   });
 
-  it('points /compare preview users directly to the working Dashboard comparison', async () => {
+  it('points /compare users directly to the working Dashboard comparison', async () => {
     renderApp('/compare');
     const link = await screen.findByRole('link', {
-      name: /compare historical mandis on dashboard/i,
+      name: /historical chart comparison on dashboard/i,
     });
     expect(link).toHaveAttribute('href', '/dashboard#quick-compare-heading');
   });

@@ -274,6 +274,35 @@ export function useUnresolvedGeography(enabled = true) {
 }
 
 /**
+ * Compares 2 to 5 canonical mandis for one commodity using each mandi's latest causal daily
+ * median (`GET /api/v1/mandi-prices/compare`). Disabled until commodity + 2..5 markets are chosen.
+ *
+ * @param {{ commodityId?: string, marketIds?: string[], asOfDate?: string }} filters
+ * @param {{ enabled?: boolean }} [options]
+ */
+export function useCompareMandiPrices(
+  { commodityId = '', marketIds = [], asOfDate = '' } = {},
+  { enabled = true } = {},
+) {
+  const uniqueIds = [...new Set(marketIds.filter(Boolean))];
+  const ready = enabled && Boolean(commodityId) && uniqueIds.length >= 2 && uniqueIds.length <= 5;
+  const params = {
+    commodity_id: commodityId,
+    market_ids: uniqueIds.join(','),
+    ...(asOfDate ? { as_of_date: asOfDate } : {}),
+  };
+  return useApiQuery(
+    JSON.stringify(['compare-mandis', params]),
+    (client, signal) => historical.compareMandiPrices(client, params, signal),
+    {
+      enabled: ready,
+      unavailableReason:
+        'Select a commodity and 2 to 5 mandis to compare their latest daily prices.',
+    },
+  );
+}
+
+/**
  * Each mandi's latest available observation of ONE commodity (`/mandi-prices/latest`), server-side
  * paginated. Disabled until a commodity is chosen. The page's `meta` carries the reference date and
  * the request time.

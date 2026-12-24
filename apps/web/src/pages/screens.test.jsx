@@ -18,11 +18,6 @@ const SCREENS = [
     'Forecasts are not available until the forecasting service is trained and validated.',
   ],
   [
-    '/compare',
-    'Mandi Comparison',
-    'Mandi comparison requires verified market prices and cost inputs.',
-  ],
-  [
     '/allocate',
     'Optimal Harvest Distribution',
     'Allocation recommendations require verified market and forecast data.',
@@ -150,7 +145,7 @@ describe('no fabricated agricultural values', () => {
   );
 
   it('offers no selectable commodity, state or market options (the registry is not loaded)', async () => {
-    for (const path of ['/compare', '/allocate', '/simulate']) {
+    for (const path of ['/allocate', '/simulate']) {
       const { unmount } = renderApp(path);
       await screen.findByRole('main');
       for (const select of screen.getAllByRole('combobox')) {
@@ -270,15 +265,6 @@ describe('working frontend interactions', () => {
     // jsdom toggles the attribute on summary click.
     expect(details.open).toBe(false);
     expect(screen.getByText('Full Intelligence')).toBeInTheDocument();
-  });
-
-  it('Compare: accepts a quantity and sort choice as inputs only', async () => {
-    renderApp('/compare');
-    const quantity = await screen.findByRole('spinbutton', { name: /quantity/i });
-    fireEvent.change(quantity, { target: { value: '12' } });
-    expect(quantity).toHaveValue(12);
-    fireEvent.click(screen.getByRole('radio', { name: /shortest distance/i }));
-    expect(screen.getByRole('radio', { name: /shortest distance/i })).toBeChecked();
   });
 
   it('Allocate: the strategy toggle changes selection without producing results', async () => {

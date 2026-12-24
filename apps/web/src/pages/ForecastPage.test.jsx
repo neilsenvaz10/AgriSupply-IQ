@@ -786,6 +786,7 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     const body = makeAvailableForecast();
     body.data.actuals.series[body.data.actuals.series.length - 1].modal_price = 1525.5;
     const pt7 = body.data.forecast.points.find((p) => p.horizon_days === 7);
+    if (!pt7) throw new Error('Expected 7-day forecast point in fixture');
     pt7.point_price = 1530.5;
     pt7.lower_price = 1412.25;
     pt7.upper_price = 1648.75;

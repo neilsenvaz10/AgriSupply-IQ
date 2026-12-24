@@ -1576,3 +1576,219 @@ describe('GET /api/v1/markets search ranking and cursor safety', () => {
     expect(rejected.status).toBe(400);
   });
 });
+
+describe('GET /api/v1/mandi-prices/compare (Milestone 14.4)', () => {
+  const C_POTATO = ID(50);
+  const M1 = ID(201);
+  const M2 = ID(202);
+  const M3 = ID(203);
+
+  /**
+   * @param {{ commodity?: { id: string, name: string, commodity_group: string } | null, markets?: any[], latestRows?: any[], repSqlRows?: any[] }} [opts]
+   */
+  function comparePool({
+    commodity = { id: C_POTATO, name: 'Potato', commodity_group: 'Vegetables' },
+    markets = [
+      {
+        id: M1,
+        name: 'Mandi One',
+        market_status: 'unverified',
+        disambiguator: '',
+        state_id: ID(1),
+        state_name: 'STATE A',
+        district_id: ID(11),
+        district_name: 'DIST A',
+      },
+      {
+        id: M2,
+        name: 'Mandi Two',
+        market_status: 'unverified',
+        disambiguator: '',
+        state_id: ID(1),
+        state_name: 'STATE A',
+        district_id: ID(11),
+        district_name: 'DIST A',
+      },
+    ],
+    latestRows = [
+      {
+        market_id: M1,
+        observed_date: '2026-12-23',
+        price_currency: 'INR',
+        price_unit: 'quintal',
+        unit_basis: 'assumed_from_documentation',
+        is_historical_snapshot: false,
+        source_code: 'ogd_mandi_daily_prices_api',
+        observations_on_latest_date: 2,
+      },
+      {
+        market_id: M2,
+        observed_date: '2026-12-18',
+        price_currency: 'INR',
+        price_unit: 'quintal',
+        unit_basis: 'assumed_from_documentation',
+        is_historical_snapshot: true,
+        source_code: 'archive',
+        observations_on_latest_date: 1,
+      },
+    ],
+    repSqlRows = [
+      {
+        market_id: M1,
+        observed_date: '2026-12-23',
+        price_currency: 'INR',
+        price_unit: 'quintal',
+        unit_basis: 'assumed_from_documentation',
+        modals: [1800, 2200],
+        mins: [1700, 2100],
+        maxs: [1900, 2300],
+        sql_daily_median: 2000,
+      },
+      {
+        market_id: M2,
+        observed_date: '2026-12-18',
+        price_currency: 'INR',
+        price_unit: 'quintal',
+        unit_basis: 'assumed_from_documentation',
+        modals: [1800],
+        mins: [1750],
+        maxs: [1850],
+        sql_daily_median: 1800,
+      },
+    ],
+  } = {}) {
+    return {
+      connect: vi.fn(async () => ({
+        query: vi.fn(async (sql) => {
+          const text = String(sql);
+          if (text.includes('FROM commodities')) return { rows: commodity ? [commodity] : [] };
+          if (text.includes('FROM markets m')) return { rows: markets };
+          if (text.includes('FROM unnest($2::uuid[]) AS u(market_id)')) return { rows: latestRows };
+          if (text.includes('rep_latest_quotes')) return { rows: repSqlRows };
+          return { rows: [] };
+        }),
+        release: vi.fn(),
+      })),
+      end: vi.fn(),
+      on: vi.fn(),
+    };
+  }
+
+  it('rejects <2, >5, duplicate, or invalid market UUIDs with 400 INVALID_PARAMETER', async () => {
+    const app = appWith(comparePool());
+    for (const q of [
+      `commodity_id=${C_POTATO}&market_ids=${M1}`,
+      `commodity_id=${C_POTATO}&market_ids=${M1},${M1}`,
+      `commodity_id=${C_POTATO}&market_ids=not-a-uuid,${M2}`,
+      `commodity_id=${C_POTATO}&market_ids=${M1},${M2},${M3},${ID(204)},${ID(205)},${ID(206)}`,
+    ]) {
+      const res = await request(app).get(`/api/v1/mandi-prices/compare?${q}`);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_PARAMETER');
+    }
+  });
+
+  it('returns 404 when commodity or any market UUID does not exist', async () => {
+    const appNoCrop = appWith(comparePool({ commodity: null }));
+    expect(
+      (
+        await request(appNoCrop).get(
+          `/api/v1/mandi-prices/compare?commodity_id=${C_POTATO}&market_ids=${M1},${M2}`,
+        )
+      ).status,
+    ).toBe(404);
+
+    const appMissingMkt = appWith(comparePool({ markets: [] }));
+    expect(
+      (
+        await request(appMissingMkt).get(
+          `/api/v1/mandi-prices/compare?commodity_id=${C_POTATO}&market_ids=${M1},${M2}`,
+        )
+      ).status,
+    ).toBe(404);
+  });
+
+  it('returns unified medians, date mismatch >3d, >60d staleness, spread, and satisfies OpenAPI schema', async () => {
+    const app = appWith(comparePool());
+    const res = await request(app).get(
+      `/api/v1/mandi-prices/compare?commodity_id=${C_POTATO}&market_ids=${M1},${M2}&as_of_date=2026-12-23`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.meta.is_live).toBe(false);
+    expect(res.body.data.comparison.unit_compatible).toBe(true);
+    expect(res.body.data.comparison.dates_differ_over_3d).toBe(true);
+    expect(res.body.data.comparison.date_span_days).toBe(5);
+    expect(res.body.data.comparison.price_spread_inr).toBe(200);
+    expect(res.body.data.markets[0].latest_price.representative_modal_price).toBe(2000);
+    expect(res.body.data.markets[0].latest_price.high_intraday_dispersion).toBe(true);
+    expect(res.body.data.markets[1].latest_price.days_behind_newest).toBe(5);
+    expect(
+      validate(
+        document.paths['/api/v1/mandi-prices/compare'].get.responses['200'].content[
+          'application/json'
+        ].schema,
+        res.body,
+      ),
+    ).toEqual([]);
+  });
+
+  it('refuses cross-mandi spread calculation when units differ', async () => {
+    const app = appWith(
+      comparePool({
+        latestRows: [
+          {
+            market_id: M1,
+            observed_date: '2026-12-23',
+            price_currency: 'INR',
+            price_unit: 'quintal',
+            unit_basis: 'source_stated',
+            is_historical_snapshot: false,
+            source_code: 's',
+            observations_on_latest_date: 1,
+          },
+          {
+            market_id: M2,
+            observed_date: '2026-12-23',
+            price_currency: 'INR',
+            price_unit: 'kg',
+            unit_basis: 'source_stated',
+            is_historical_snapshot: false,
+            source_code: 's',
+            observations_on_latest_date: 1,
+          },
+        ],
+        repSqlRows: [
+          {
+            market_id: M1,
+            observed_date: '2026-12-23',
+            price_currency: 'INR',
+            price_unit: 'quintal',
+            unit_basis: 'source_stated',
+            modals: [2000],
+            mins: [1900],
+            maxs: [2100],
+            sql_daily_median: 2000,
+          },
+          {
+            market_id: M2,
+            observed_date: '2026-12-23',
+            price_currency: 'INR',
+            price_unit: 'kg',
+            unit_basis: 'source_stated',
+            modals: [250],
+            mins: [200],
+            maxs: [300],
+            sql_daily_median: 250,
+          },
+        ],
+      }),
+    );
+    const res = await request(app).get(
+      `/api/v1/mandi-prices/compare?commodity_id=${C_POTATO}&market_ids=${M1},${M2}`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.data.comparison.unit_compatible).toBe(false);
+    expect(res.body.data.comparison.mixed_units).toBe(true);
+    expect(res.body.data.comparison.price_spread_inr).toBeNull();
+  });
+});

@@ -46,6 +46,7 @@ const COPILOT = unavailable(
 
 export {
   useCommodityCatalogue,
+  useCompareMandiPrices,
   useCoverage,
   useDistricts,
   useEligibleForecastMarkets,

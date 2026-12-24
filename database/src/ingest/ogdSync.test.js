@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -470,5 +471,237 @@ describe('OGD diagnostics & dry-run rejection breakdowns', () => {
     } finally {
       rmSync(snapRoot, { recursive: true, force: true });
     }
+  });
+
+  describe('loadVerifiedOgdSnapshot deterministic manifest selection', () => {
+    const resourceShort = SECONDARY_OGD_RESOURCE_ID.toLowerCase().slice(0, 8);
+    const isoDate = '2026-12-23';
+
+    /**
+     * @param {string} root
+     * @param {{ suffix: string, fetchedAtUtc: string, records: any[], mutateRaw?: string, deleteCsv?: boolean, rawShaOverride?: string }} opts
+     */
+    function writeManifestPair(root, opts) {
+      const dir = join(root, resourceShort, isoDate);
+      mkdirSync(dir, { recursive: true });
+      const base = `ogd-${resourceShort}-potato-${isoDate}-${opts.suffix}`;
+      const rawName = `${base}.raw.json`;
+      const csvName = `${base}.csv`;
+      const manifestName = `${base}.manifest.json`;
+      const rawObj = {
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        endpointReference: 'secondary',
+        fetchedAtUtc: opts.fetchedAtUtc,
+        requestedFilters: {},
+        pagesFetched: 1,
+        totalReported: opts.records.length,
+        sourceTitle: 'Test',
+        sourceCreatedAt: null,
+        sourceUpdatedAt: null,
+        records: opts.records,
+      };
+      const rawContent = JSON.stringify(rawObj);
+      const csvContent =
+        'State,District,Market,Commodity,Arrival_Date,Min_Price,Max_Price,Modal_Price\n' +
+        opts.records.map((r) => `S,D,${r.Market},Potato,23/12/2026,1000,1200,1100`).join('\n');
+      const rawSha = createHash('sha256').update(rawContent, 'utf8').digest('hex');
+      const csvSha = createHash('sha256').update(csvContent, 'utf8').digest('hex');
+      writeFileSync(join(dir, rawName), opts.mutateRaw ?? rawContent, 'utf8');
+      if (!opts.deleteCsv) writeFileSync(join(dir, csvName), csvContent, 'utf8');
+      const manifest = {
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        commodity: 'Potato',
+        requestedDate: isoDate,
+        fetchedAtUtc: opts.fetchedAtUtc,
+        pagesFetched: 1,
+        rowCount: opts.records.length,
+        totalReported: opts.records.length,
+        duplicateRecordsInFetch: 0,
+        rawJsonFileName: rawName,
+        snapshotCsvFileName: csvName,
+        rawJsonSha256: opts.rawShaOverride ?? rawSha,
+        snapshotCsvSha256: csvSha,
+        completionStatus: 'complete',
+        truncated: false,
+        apiSchemaFingerprint: 'fp',
+      };
+      writeFileSync(join(dir, manifestName), JSON.stringify(manifest), 'utf8');
+      return { dir, rawName, csvName, manifestName, rawSha, csvSha };
+    }
+
+    it('prefers newer populated manifest even when older zero-row manifest sorts last by filename', () => {
+      const root = mkdtempSync(join(tmpdir(), 'fasalytics-snap-sel-'));
+      try {
+        // Older zero-row manifest has higher filename ('z999'), newer populated has lower ('a111').
+        writeManifestPair(root, {
+          suffix: 'z999',
+          fetchedAtUtc: '2026-12-23T16:22:21.432Z',
+          records: [],
+        });
+        writeManifestPair(root, {
+          suffix: 'a111',
+          fetchedAtUtc: '2026-12-24T07:17:12.396Z',
+          records: [{ Market: 'Durg' }, { Market: 'Bilaspur' }],
+        });
+        const loaded = loadVerifiedOgdSnapshot({
+          snapshotDir: root,
+          resourceId: SECONDARY_OGD_RESOURCE_ID,
+          commodity: 'Potato',
+          isoDate,
+        });
+        expect(loaded).not.toBeNull();
+        expect(loaded?.manifest.rowCount).toBe(2);
+        expect(loaded?.manifest.fetchedAtUtc).toBe('2026-12-24T07:17:12.396Z');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('picks the newest among multiple valid populated manifests', () => {
+      const root = mkdtempSync(join(tmpdir(), 'fasalytics-snap-multi-'));
+      try {
+        writeManifestPair(root, {
+          suffix: 'c333',
+          fetchedAtUtc: '2026-12-24T01:00:00.000Z',
+          records: [{ Market: 'Old1' }],
+        });
+        writeManifestPair(root, {
+          suffix: 'b222',
+          fetchedAtUtc: '2026-12-24T05:00:00.000Z',
+          records: [{ Market: 'New1' }, { Market: 'New2' }],
+        });
+        writeManifestPair(root, {
+          suffix: 'd444',
+          fetchedAtUtc: '2026-12-24T03:00:00.000Z',
+          records: [{ Market: 'Mid1' }],
+        });
+        const loaded = loadVerifiedOgdSnapshot({
+          snapshotDir: root,
+          resourceId: SECONDARY_OGD_RESOURCE_ID,
+          commodity: 'Potato',
+          isoDate,
+        });
+        expect(loaded?.manifest.rowCount).toBe(2);
+        expect(loaded?.manifest.fetchedAtUtc).toBe('2026-12-24T05:00:00.000Z');
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('fails closed when the newest manifest has an invalid checksum (does not fall back to older)', () => {
+      const root = mkdtempSync(join(tmpdir(), 'fasalytics-snap-badsha-'));
+      try {
+        writeManifestPair(root, {
+          suffix: 'a111',
+          fetchedAtUtc: '2026-12-23T10:00:00.000Z',
+          records: [{ Market: 'OlderValid' }],
+        });
+        writeManifestPair(root, {
+          suffix: 'b222',
+          fetchedAtUtc: '2026-12-24T10:00:00.000Z',
+          records: [{ Market: 'NewerCorrupt' }],
+          mutateRaw: '{"corrupted":true}',
+        });
+        expect(() =>
+          loadVerifiedOgdSnapshot({
+            snapshotDir: root,
+            resourceId: SECONDARY_OGD_RESOURCE_ID,
+            commodity: 'Potato',
+            isoDate,
+          }),
+        ).toThrow(/Corrupted immutable OGD snapshot/);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('fails closed on missing snapshot files referenced by the newest manifest', () => {
+      const root = mkdtempSync(join(tmpdir(), 'fasalytics-snap-missing-'));
+      try {
+        writeManifestPair(root, {
+          suffix: 'a111',
+          fetchedAtUtc: '2026-12-23T10:00:00.000Z',
+          records: [{ Market: 'OlderValid' }],
+        });
+        writeManifestPair(root, {
+          suffix: 'b222',
+          fetchedAtUtc: '2026-12-24T10:00:00.000Z',
+          records: [{ Market: 'NewerMissingCsv' }],
+          deleteCsv: true,
+        });
+        expect(() =>
+          loadVerifiedOgdSnapshot({
+            snapshotDir: root,
+            resourceId: SECONDARY_OGD_RESOURCE_ID,
+            commodity: 'Potato',
+            isoDate,
+          }),
+        ).toThrow(/Missing immutable OGD snapshot file/);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('fails closed when distinct manifests share equal fetchedAtUtc, and breaks ties deterministically for identical digests', () => {
+      const root = mkdtempSync(join(tmpdir(), 'fasalytics-snap-tie-'));
+      try {
+        writeManifestPair(root, {
+          suffix: 'a111',
+          fetchedAtUtc: '2026-12-24T10:00:00.000Z',
+          records: [{ Market: 'M1' }],
+        });
+        writeManifestPair(root, {
+          suffix: 'b222',
+          fetchedAtUtc: '2026-12-24T10:00:00.000Z',
+          records: [{ Market: 'M1' }],
+        });
+        // Identical digests -> deterministic tie-break (b222 > a111).
+        const ok = loadVerifiedOgdSnapshot({
+          snapshotDir: root,
+          resourceId: SECONDARY_OGD_RESOURCE_ID,
+          commodity: 'Potato',
+          isoDate,
+        });
+        expect(ok?.manifestPath).toContain('b222');
+
+        // Distinct digests at same timestamp -> ambiguous, fail closed.
+        writeManifestPair(root, {
+          suffix: 'c333',
+          fetchedAtUtc: '2026-12-24T10:00:00.000Z',
+          records: [{ Market: 'Different' }],
+        });
+        expect(() =>
+          loadVerifiedOgdSnapshot({
+            snapshotDir: root,
+            resourceId: SECONDARY_OGD_RESOURCE_ID,
+            commodity: 'Potato',
+            isoDate,
+          }),
+        ).toThrow(/Ambiguous immutable OGD manifests/);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('fails closed on invalid fetchedAtUtc timestamp', () => {
+      const root = mkdtempSync(join(tmpdir(), 'fasalytics-snap-badts-'));
+      try {
+        writeManifestPair(root, {
+          suffix: 'a111',
+          fetchedAtUtc: 'not-a-timestamp',
+          records: [{ Market: 'M1' }],
+        });
+        expect(() =>
+          loadVerifiedOgdSnapshot({
+            snapshotDir: root,
+            resourceId: SECONDARY_OGD_RESOURCE_ID,
+            commodity: 'Potato',
+            isoDate,
+          }),
+        ).toThrow(/Invalid immutable OGD manifest timestamp/);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 });

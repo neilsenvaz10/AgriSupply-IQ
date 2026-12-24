@@ -102,6 +102,26 @@ const V = {
     }
     return String(n);
   },
+  marketIds: (v, name) => {
+    if (typeof v !== 'string' || !v.trim()) {
+      throw invalid(`"${name}" must list 2 to 5 market UUIDs.`);
+    }
+    const parts = v
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length < 2 || parts.length > 5) {
+      throw invalid(`"${name}" must contain between 2 and 5 market UUIDs.`);
+    }
+    const lower = parts.map((p) => {
+      if (!UUID.test(p)) throw invalid(`"${name}" must contain valid market UUIDs.`);
+      return p.toLowerCase();
+    });
+    if (new Set(lower).size !== lower.length) {
+      throw invalid(`"${name}" must not contain duplicate market UUIDs.`);
+    }
+    return lower.join(',');
+  },
 };
 
 /** Allowed query parameters per endpoint and how each is validated. */
@@ -180,6 +200,14 @@ const ENDPOINTS = {
       district_id: V.uuid,
       limit: V.limit,
       cursor: V.cursor,
+    },
+  },
+  compareMandiPrices: {
+    path: '/mandi-prices/compare',
+    params: {
+      commodity_id: V.uuid,
+      market_ids: V.marketIds,
+      as_of_date: V.date,
     },
   },
   statePrices: {
@@ -537,6 +565,8 @@ export const historical = {
   statePrices: (c, p = {}, signal) => request(c, 'statePrices', p, { list: true, signal }),
   latestMandiPrices: (c, p = {}, signal) =>
     request(c, 'latestMandiPrices', p, { list: true, signal }),
+  compareMandiPrices: (c, p = {}, signal) =>
+    request(c, 'compareMandiPrices', p, { list: false, signal }),
   /** @param {import('../api/client').ApiClient} c @param {AbortSignal} [signal] */
   coverage: (c, signal) => request(c, 'coverage', {}, { list: false, signal }),
   sources: (c, signal) => request(c, 'sources', {}, { list: false, signal }),

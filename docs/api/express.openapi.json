@@ -1345,6 +1345,146 @@
         "description": "Observation counts and date ranges per granularity, registry sizes, geography verification counts and measurement units. Cached up to 10 minutes."
       }
     },
+    "/api/v1/mandi-prices/compare": {
+      "get": {
+        "tags": ["historical-market"],
+        "summary": "Compare 2 to 5 canonical mandis for one commodity using each mandi's latest daily median",
+        "operationId": "compareMandiPrices",
+        "description": "Read-only historical comparison across 2 to 5 unique canonical mandis. Each mandi returns its own latest causal anomaly-screened daily median (PERCENTILE_CONT(0.5), INR 100-15,000/qtl) across mandi_observations and valid observation_conflicts, plus date difference vs newest report, >60-day staleness flag, and unit compatibility. Never invents distances, freight, fees or live prices.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RequestId"
+          },
+          {
+            "name": "commodity_id",
+            "in": "query",
+            "required": true,
+            "description": "The commodity UUID (required).",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            }
+          },
+          {
+            "name": "market_ids",
+            "in": "query",
+            "required": true,
+            "description": "2 to 5 unique comma-separated market UUIDs.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "as_of_date",
+            "in": "query",
+            "required": false,
+            "description": "Optional YYYY-MM-DD upper bound.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK. Historical snapshot comparison (meta.is_live is false).",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data", "meta"],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "required": ["commodity", "comparison", "markets"],
+                      "properties": {
+                        "commodity": {
+                          "type": "object",
+                          "required": ["id", "name"],
+                          "properties": {
+                            "id": { "type": "string" },
+                            "name": { "type": "string" }
+                          }
+                        },
+                        "comparison": {
+                          "type": "object",
+                          "required": [
+                            "requested_market_count",
+                            "priced_market_count",
+                            "unit_compatible",
+                            "mixed_units",
+                            "date_span_days",
+                            "dates_differ_over_3d",
+                            "price_spread_inr",
+                            "price_spread_pct"
+                          ],
+                          "properties": {
+                            "requested_market_count": { "type": "integer" },
+                            "priced_market_count": { "type": "integer" },
+                            "unit_compatible": { "type": "boolean" },
+                            "mixed_units": { "type": "boolean" },
+                            "oldest_observed_date": { "type": ["string", "null"] },
+                            "newest_observed_date": { "type": ["string", "null"] },
+                            "date_span_days": { "type": ["integer", "null"] },
+                            "dates_differ_over_3d": { "type": "boolean" },
+                            "price_spread_inr": { "type": ["number", "null"] },
+                            "price_spread_pct": { "type": ["number", "null"] }
+                          }
+                        },
+                        "markets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["market", "latest_price"],
+                            "properties": {
+                              "market": { "type": "object" },
+                              "latest_price": { "type": ["object", "null"] }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "required": ["data_status", "is_live"],
+                      "properties": {
+                        "data_status": { "type": "string" },
+                        "is_live": { "type": "boolean" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query parameter (INVALID_PARAMETER).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Commodity or one or more requested markets not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/mandi-prices/latest": {
       "get": {
         "tags": ["historical-market"],

@@ -279,6 +279,79 @@ export function createMarketRouter(pool, options = {}) {
     });
   });
 
+  // Side-by-side comparison of 2 to 5 canonical mandis using the unified representative median.
+  get('/mandi-prices/compare', async (req, res) => {
+    const marketIdsRule = {
+      parse: (/** @type {string} */ value, /** @type {string} */ name) => {
+        const parts = value
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (parts.length < 2 || parts.length > 5) {
+          throw invalid(`"${name}" must contain between 2 and 5 comma-separated market UUIDs.`);
+        }
+        const parsed = parts.map((part) => rule.uuid().parse(part, name));
+        if (new Set(parsed).size !== parsed.length) {
+          throw invalid(`"${name}" must not contain duplicate market UUIDs.`);
+        }
+        return parsed;
+      },
+    };
+    const p = parseQuery(req.query, {
+      commodity_id: { ...rule.uuid(), required: true },
+      market_ids: { ...marketIdsRule, required: true },
+      as_of_date: rule.date(),
+    });
+    const todayIso = new Date((options.now ?? Date.now)()).toISOString().slice(0, 10);
+    const result = await readOnly(pool, (c) =>
+      repo.compareMandiPrices(
+        c,
+        /** @type {any} */ ({
+          commodity_id: p['commodity_id'],
+          market_ids: p['market_ids'],
+          as_of_date: p['as_of_date'] ?? null,
+          today_iso: todayIso,
+        }),
+      ),
+    );
+    if (!result.commodity) {
+      throw new HttpError(404, 'NOT_FOUND', 'No commodity matches the requested id.');
+    }
+    if (!result.markets) {
+      throw new HttpError(404, 'NOT_FOUND', 'One or more requested markets do not exist.');
+    }
+    const apiDates = result.markets
+      .filter((m) => m.latest_price && !m.latest_price.is_historical_snapshot)
+      .map((m) => /** @type {string} */ (m.latest_price?.observed_date))
+      .sort();
+    const histDates = result.markets
+      .filter((m) => m.latest_price && m.latest_price.is_historical_snapshot)
+      .map((m) => /** @type {string} */ (m.latest_price?.observed_date))
+      .sort();
+    const freshness = classifyMandiFreshness({
+      hasApiUpdates: apiDates.length > 0,
+      latestHistoricalDate: histDates.length > 0 ? histDates[histDates.length - 1] : null,
+      latestApiDate: apiDates.length > 0 ? apiDates[apiDates.length - 1] : null,
+      lastApiImportAt: null,
+      now: new Date((options.now ?? Date.now)()),
+    });
+    res.json({
+      data: {
+        commodity: result.commodity,
+        comparison: result.comparison,
+        markets: result.markets,
+      },
+      meta: meta(GRANULARITY.MANDI, {
+        ...geographyMeta,
+        endpoint: 'compare_mandis',
+        freshness,
+        requested_at: new Date((options.now ?? Date.now)()).toISOString(),
+        aggregation_note:
+          'Each mandi uses its own latest causal anomaly-screened daily median (PERCENTILE_CONT(0.5), INR 100-15,000/qtl) across mandi_observations and valid observation_conflicts. Missing days are omitted, never interpolated, and no distances or costs are inferred.',
+      }),
+    });
+  });
+
   get('/state-prices', async (req, res) => {
     const p = parseQuery(req.query, {
       state_id: rule.uuid(),
