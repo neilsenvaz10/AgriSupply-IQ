@@ -231,9 +231,13 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     ).rows[0];
 
     // Historical-only baseline must remain completely intact after OGD API imports.
+    // Updated after Milestone 15.1 Telangana reclassification (19 markets / 8,155 obs /
+    // hyderabad, mahbubnagar and nalgonda fully resolved under markets.district_id):
+    // 86,427 - 8,155 = 78,272 unresolved obs; 213 - 19 = 194 unresolved markets;
+    // district_aliases table untouched (still 49 unresolved historical labels).
     expect(truth.hist_obs).toBe(735461);
     expect(truth.hist_last_date).toBe('2025-06-11');
-    expect(truth.hist_unresolved_obs).toBe(86427);
+    expect(truth.hist_unresolved_obs).toBe(78272);
     expect(truth.hist_unresolved_district_labels).toBe(49);
     expect(truth.total_obs).toBe(735461 + truth.api_obs);
 
@@ -244,7 +248,8 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
       first_date: '2023-06-06',
       last_date: truth.last_date,
       markets: 1610,
-      states: 25,
+      // 25 -> 26 states after Milestone 15.1 moved 19 verified markets to TELANGANA (AP retains 11).
+      states: 26,
       commodities: 5,
     });
     expect(data.granularities.state_daily).toMatchObject({
@@ -267,7 +272,7 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     });
     expect(data.geography).toMatchObject({
       markets_unverified: 1610,
-      markets_with_unresolved_district: 213,
+      markets_with_unresolved_district: 194,
       mandi_observations_in_unresolved_district_markets: truth.total_unresolved_obs,
       unresolved_district_labels: truth.unresolved_district_labels,
       unresolved_state_labels: 1,
@@ -306,7 +311,7 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     expect(new Set(markets.map((m) => m.id)).size).toBe(1610);
     expect(new Set(markets.map((m) => m.verification_status))).toEqual(new Set(['unverified']));
     const unresolved = markets.filter((m) => m.district_status === 'unresolved');
-    expect(unresolved).toHaveLength(213);
+    expect(unresolved).toHaveLength(194);
     expect(unresolved.every((m) => typeof m.source_district_label === 'string')).toBe(true);
   });
 
@@ -320,8 +325,8 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
          GROUP BY 1, 2
       `)
     ).rows;
-    expect(histTruth).toHaveLength(49);
-    expect(histTruth.reduce((a, d) => a + d.observations, 0)).toBe(86427);
+    expect(histTruth).toHaveLength(46);
+    expect(histTruth.reduce((a, d) => a + d.observations, 0)).toBe(78272);
 
     const allTruth = (
       await direct.query(`
