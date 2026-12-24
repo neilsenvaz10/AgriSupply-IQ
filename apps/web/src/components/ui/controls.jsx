@@ -83,6 +83,7 @@ export function SegmentedControl({ label, name, options, value, onChange, compac
  */
 /**
  * @param {{ label: string, placeholder: string, unavailable?: boolean,
+ *   unavailableNote?: string,
  *   options?: Array<{ value: string, label: string }>, value?: string,
  *   onChange?: (value: string) => void }} props
  */
@@ -90,6 +91,7 @@ export function RegistrySelect({
   label,
   placeholder,
   unavailable = true,
+  unavailableNote = 'Not available until the registry is loaded.',
   options = [],
   value = '',
   onChange = undefined,
@@ -109,7 +111,7 @@ export function RegistrySelect({
         disabled={unavailable}
         value={value}
         onChange={(event) => onChange?.(event.target.value)}
-        aria-describedby={unavailable ? noteId : undefined}
+        aria-describedby={unavailable && unavailableNote ? noteId : undefined}
         className="min-h-[48px] w-full rounded-xl bg-surface-container-lowest px-3 font-label-md text-label-md text-on-surface shadow-sm disabled:cursor-not-allowed disabled:opacity-60"
       >
         <option value="">{placeholder}</option>
@@ -119,9 +121,9 @@ export function RegistrySelect({
           </option>
         ))}
       </select>
-      {unavailable ? (
+      {unavailable && unavailableNote ? (
         <span id={noteId} className="font-label-xs text-label-xs text-on-surface-variant">
-          Not available until the registry is loaded.
+          {unavailableNote}
         </span>
       ) : null}
     </div>

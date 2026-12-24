@@ -270,7 +270,19 @@ export function ComparePage() {
         <div className="grid grid-cols-1 gap-space-sm sm:grid-cols-2 lg:grid-cols-4">
           <RegistrySelect
             label="Commodity"
-            placeholder="Select a commodity"
+            placeholder={
+              catalogue.status === 'ready'
+                ? 'Select a commodity'
+                : catalogue.status === 'error'
+                  ? 'Commodities unavailable'
+                  : 'Loading commodities…'
+            }
+            unavailable={catalogue.status !== 'ready'}
+            unavailableNote={
+              catalogue.status === 'error'
+                ? 'Commodities could not be loaded.'
+                : 'Loading commodity catalogue…'
+            }
             options={commodityOptions}
             value={commodityId}
             onChange={(val) => {
@@ -279,7 +291,17 @@ export function ComparePage() {
           />
           <RegistrySelect
             label="State filter"
-            placeholder="All states"
+            placeholder={
+              states.status === 'ready'
+                ? 'All states'
+                : states.status === 'error'
+                  ? 'States unavailable'
+                  : 'Loading states…'
+            }
+            unavailable={states.status !== 'ready'}
+            unavailableNote={
+              states.status === 'error' ? 'States could not be loaded.' : 'Loading state registry…'
+            }
             options={stateOptions}
             value={stateId}
             onChange={(val) => {
@@ -289,11 +311,26 @@ export function ComparePage() {
           />
           <RegistrySelect
             label="District filter"
-            placeholder="All districts"
+            placeholder={
+              !stateId
+                ? 'Choose a state first'
+                : districts.status === 'ready'
+                  ? 'All districts'
+                  : districts.status === 'error'
+                    ? 'Districts unavailable'
+                    : 'Loading districts…'
+            }
+            unavailable={!stateId || districts.status !== 'ready'}
+            unavailableNote={
+              !stateId
+                ? 'Choose a state first.'
+                : districts.status === 'error'
+                  ? 'Districts could not be loaded.'
+                  : 'Loading districts…'
+            }
             options={districtOptions}
             value={districtId}
             onChange={setDistrictId}
-            unavailable={!stateId}
           />
           <SearchField
             label="Find a mandi"
@@ -308,14 +345,16 @@ export function ComparePage() {
             {selectedMarkets.map((m) => (
               <span
                 key={m.id}
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 font-label-sm text-label-sm font-semibold text-primary"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-primary/10 py-0.5 pl-3 pr-1 font-label-sm text-label-sm font-semibold text-primary"
               >
-                {m.name} ({m.stateName})
+                <span>
+                  {m.name} ({m.stateName})
+                </span>
                 <button
                   type="button"
                   onClick={() => removeMarket(m.id)}
                   aria-label={`Remove ${m.name}`}
-                  className="ml-1 rounded-full px-1 text-xs font-bold hover:bg-primary/20"
+                  className="inline-flex h-9 w-9 min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-full text-base font-bold leading-none hover:bg-primary/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                 >
                   ×
                 </button>
@@ -375,6 +414,27 @@ export function ComparePage() {
               {eligibleQuery.status === 'loading' ? (
                 <p className="font-label-sm text-label-sm text-on-surface-variant">
                   Loading forecast-ready mandis…
+                </p>
+              ) : eligibleQuery.status === 'error' ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-error-container/40 px-3 py-2 font-label-sm text-label-sm text-on-error-container"
+                >
+                  <span>
+                    {eligibleQuery.reason ||
+                      'Could not load forecast-ready mandis. Your filters and selected mandis are kept.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => eligibleQuery.retry()}
+                    className="min-h-[36px] shrink-0 rounded-lg bg-surface-container-lowest px-3 font-label-xs text-label-xs font-bold text-on-surface shadow-sm hover:bg-surface-container-high"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : eligibleQuery.status === 'unavailable' ? (
+                <p className="font-label-sm text-label-sm text-on-surface-variant">
+                  Forecast-ready mandis will load once a supported crop is selected.
                 </p>
               ) : eligibleQuery.items.length === 0 ? (
                 <p className="font-label-sm text-label-sm text-on-surface-variant">
@@ -480,7 +540,12 @@ export function ComparePage() {
                         <th className="py-2 pr-3">Mandi</th>
                         <th className="py-2 pr-3">Daily median (gross)</th>
                         <th className="py-2 pr-3">Observed date & freshness</th>
-                        <th className="py-2 pr-3">Farmer-entered costs (INR/qtl)</th>
+                        <th className="py-2 pr-3">
+                          <div>Farmer-entered costs (INR/qtl)</div>
+                          <div className="font-normal normal-case tracking-normal text-on-surface-variant">
+                            Your estimate, not verified market charges
+                          </div>
+                        </th>
                         <th className="py-2 pr-3">Indicative net</th>
                         {showForecasts ? <th className="py-2">Forecast (separate)</th> : null}
                       </tr>
@@ -682,37 +747,42 @@ export function ComparePage() {
                             ) : null}
                           </div>
                         ) : null}
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="flex flex-col gap-1 font-label-xs text-label-xs text-on-surface-variant">
-                            Transport (INR/qtl)
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              max="5000"
-                              step="0.01"
-                              aria-label={`Transport cost (mobile) for ${row.marketName}`}
-                              placeholder="Optional"
-                              value={costsByMarket[row.marketId]?.transport ?? ''}
-                              onChange={(e) => setCost(row.marketId, 'transport', e.target.value)}
-                              className="min-h-[44px] w-full rounded-lg bg-surface-container-low px-2.5 font-label-sm text-label-sm text-on-surface"
-                            />
-                          </label>
-                          <label className="flex flex-col gap-1 font-label-xs text-label-xs text-on-surface-variant">
-                            Market fees (INR/qtl)
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min="0"
-                              max="5000"
-                              step="0.01"
-                              aria-label={`Market fees (mobile) for ${row.marketName}`}
-                              placeholder="Optional"
-                              value={costsByMarket[row.marketId]?.marketFee ?? ''}
-                              onChange={(e) => setCost(row.marketId, 'marketFee', e.target.value)}
-                              className="min-h-[44px] w-full rounded-lg bg-surface-container-low px-2.5 font-label-sm text-label-sm text-on-surface"
-                            />
-                          </label>
+                        <div className="flex flex-col gap-1.5">
+                          <span className="font-label-xs text-label-xs font-semibold text-on-surface-variant">
+                            Farmer-entered cost estimates (not verified market charges)
+                          </span>
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1 font-label-xs text-label-xs text-on-surface-variant">
+                              Transport (INR/qtl)
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                max="5000"
+                                step="0.01"
+                                aria-label={`Transport cost (mobile) for ${row.marketName}`}
+                                placeholder="Optional"
+                                value={costsByMarket[row.marketId]?.transport ?? ''}
+                                onChange={(e) => setCost(row.marketId, 'transport', e.target.value)}
+                                className="min-h-[44px] w-full rounded-lg bg-surface-container-low px-2.5 font-label-sm text-label-sm text-on-surface"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-1 font-label-xs text-label-xs text-on-surface-variant">
+                              Market fees (INR/qtl)
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                max="5000"
+                                step="0.01"
+                                aria-label={`Market fees (mobile) for ${row.marketName}`}
+                                placeholder="Optional"
+                                value={costsByMarket[row.marketId]?.marketFee ?? ''}
+                                onChange={(e) => setCost(row.marketId, 'marketFee', e.target.value)}
+                                className="min-h-[44px] w-full rounded-lg bg-surface-container-low px-2.5 font-label-sm text-label-sm text-on-surface"
+                              />
+                            </label>
+                          </div>
                         </div>
                         {row.costError ? (
                           <span

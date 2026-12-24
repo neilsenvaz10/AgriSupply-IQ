@@ -39,6 +39,19 @@ function baseHandlers(overrides = {}) {
         meta: META,
       },
     }),
+    '/api/v1/districts': () => ({
+      body: {
+        data: [
+          {
+            id: id(31),
+            name: 'DIST',
+            state: { id: STATE_ID, name: 'STATE ONE' },
+          },
+        ],
+        pagination: { limit: 100, has_more: false, next_cursor: null },
+        meta: META,
+      },
+    }),
     '/api/v1/markets': () => ({
       body: {
         data: [
@@ -257,5 +270,159 @@ describe('ComparePage (Milestone 14.4)', () => {
     await waitFor(() => expect(screen.getAllByText(/₹2,081/).length).toBeGreaterThanOrEqual(1));
     expect(screen.getAllByText(/80% band ₹1,920 – ₹2,241/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/not guaranteed/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/not verified market charges/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('enables Commodity and State dropdowns, guides District selection, supports mandi removal with >=36px target classes', async () => {
+    const fetchImpl = mockFetch(baseHandlers());
+    renderApp('/compare', { fetchImpl });
+
+    const commoditySelect = await screen.findByLabelText('Commodity');
+    const stateSelect = screen.getByLabelText('State filter');
+    const districtSelect = screen.getByLabelText('District filter');
+
+    await waitFor(() => {
+      expect(commoditySelect).toBeEnabled();
+      expect(stateSelect).toBeEnabled();
+    });
+    expect(districtSelect).toBeDisabled();
+    expect(screen.getByText('Choose a state first.')).toBeVisible();
+    expect(screen.queryByText(/Not available until the registry is loaded/i)).toBeNull();
+
+    // Selecting a state enables District filter once districts load.
+    fireEvent.change(stateSelect, { target: { value: STATE_ID } });
+    await waitFor(() => expect(districtSelect).toBeEnabled());
+    fireEvent.change(districtSelect, { target: { value: id(31) } });
+    expect(districtSelect).toHaveValue(id(31));
+
+    // Add a mandi and verify Remove button accessible name, touch target classes, and removal behavior.
+    fireEvent.click(await screen.findByRole('button', { name: /\+ Near Mandi/i }));
+    const removeBtn = screen.getByRole('button', { name: 'Remove Near Mandi' });
+    expect(removeBtn).toBeVisible();
+    expect(removeBtn.className).toContain('min-h-[36px]');
+    expect(removeBtn.className).toContain('min-w-[36px]');
+    fireEvent.click(removeBtn);
+    expect(screen.queryByRole('button', { name: 'Remove Near Mandi' })).toBeNull();
+  });
+
+  it('distinguishes loading, empty, error with Retry (preserving selection), and ready states for forecast-ready quick add', async () => {
+    let attempt = 0;
+    /** @type {{ resolve: ((res: any) => void) | null }} */
+    const pending = { resolve: null };
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/eligible-markets': () => {
+          attempt += 1;
+          if (attempt === 1) {
+            return {
+              status: 503,
+              body: { error: { code: 'DEPENDENCY_UNREACHABLE', message: 'ML down' } },
+            };
+          }
+          if (attempt === 2) {
+            return new Promise((resolve) => {
+              pending.resolve = resolve;
+            });
+          }
+          return {
+            body: {
+              data: [],
+              pagination: { limit: 12, has_more: false, next_cursor: null },
+              meta: META,
+            },
+          };
+        },
+      }),
+    );
+
+    renderApp('/compare', { fetchImpl });
+
+    // Error state must NOT masquerade as an empty result, and must offer Retry.
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).not.toMatch(/No forecast-ready mandis/i);
+    expect(screen.queryByText(/No forecast-ready mandis in the selected state filter/i)).toBeNull();
+
+    // Select a mandi & state before retrying -> must stay preserved after Retry.
+    fireEvent.click(await screen.findByRole('button', { name: /\+ Near Mandi/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Retry$/i }));
+
+    // Loading state visible while pending request resolves.
+    expect(await screen.findByText(/Loading forecast-ready mandis/i)).toBeVisible();
+    pending.resolve?.({
+      body: {
+        data: [
+          {
+            commodity: { id: POTATO_ID, name: 'Potato' },
+            market: {
+              id: M2,
+              name: 'Far Mandi',
+              verification_status: 'unverified',
+              district_status: 'resolved',
+              state: { id: STATE_ID, name: 'STATE ONE' },
+              district: { id: id(31), name: 'DIST' },
+            },
+            eligibility: {
+              observed_days: 400,
+              coverage_ratio: 0.9,
+              max_gap_days: 3,
+              first_observed_date: '2025-10-01',
+              last_observed_date: '2026-12-23',
+              cutoff_date: '2026-12-23',
+            },
+            selected_model: 'rolling_7d_median',
+          },
+        ],
+        pagination: { limit: 12, has_more: false, next_cursor: null },
+        meta: META,
+      },
+    });
+
+    // Ready state with eligible mandi AND previously selected Near Mandi preserved.
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: /\+ Far Mandi/i }).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    expect(screen.getByRole('button', { name: 'Remove Near Mandi' })).toBeVisible();
+
+    // Switching state filter triggers a fresh request that returns empty list -> explicit empty text.
+    fireEvent.change(screen.getByLabelText('State filter'), { target: { value: STATE_ID } });
+    expect(
+      await screen.findByText(/No forecast-ready mandis in the selected state filter/i),
+    ).toBeVisible();
+  });
+
+  it('shows idle message when forecast-ready quick add has not been requested (unsupported commodity hides section)', async () => {
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/commodities': () => ({
+          body: {
+            data: [
+              {
+                id: id(51),
+                name: 'Tomato',
+                commodity_group: 'Vegetables',
+                coverage: {
+                  mandi_daily: {
+                    observations: 100,
+                    first_date: '2023-06-06',
+                    last_date: '2026-12-23',
+                  },
+                  state_daily: { observations: 0, first_date: null, last_date: null },
+                  national_monthly: { observations: 0, first_date: null, last_date: null },
+                },
+              },
+            ],
+            pagination: { limit: 100, has_more: false, next_cursor: null },
+            meta: META,
+          },
+        }),
+      }),
+    );
+
+    renderApp('/compare', { fetchImpl });
+    const commoditySelect = await screen.findByLabelText('Commodity');
+    await waitFor(() => expect(commoditySelect).toBeEnabled());
+    expect(screen.queryByText(/Forecast-ready/i)).toBeNull();
   });
 });
