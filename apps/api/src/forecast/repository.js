@@ -1,5 +1,9 @@
 import { rows } from '../market/db.js';
 import { num } from '../market/policy.js';
+import {
+  MAX_PLAUSIBLE_QUINTAL_INR,
+  MIN_PLAUSIBLE_QUINTAL_INR,
+} from '../market/representativePrice.js';
 
 /**
  * Parameterized, read-only SQL inputs for mandi price forecasting.
@@ -168,9 +172,10 @@ export async function getForecastInputs(client, params) {
 }
 
 /**
- * Returns Potato markets meeting base SQL continuity criteria (365+ observed days, >=60% span
- * coverage, <=31d max gap, consistent INR/quintal). Each returned candidate is still verified
- * through the intelligence service for causal anomaly screening and rolling-origin backtesting.
+ * Returns markets meeting base SQL continuity criteria (365+ plausible observed days within
+ * INR 100-15,000/quintal, >=60% span coverage, <=31d max gap, consistent INR/quintal).
+ * Each returned candidate is still verified through the intelligence service for causal scale
+ * anomaly screening and rolling-origin backtesting.
  *
  * @param {Client} client
  * @param {string} commodityId
@@ -185,7 +190,8 @@ export async function listForecastCandidateMarkets(client, commodityId) {
              FROM mandi_observations o
             WHERE o.commodity_id = $1
               AND o.modal_price IS NOT NULL
-              AND o.modal_price > 0
+              AND o.modal_price >= $5
+              AND o.modal_price <= $6
            UNION ALL
            SELECT mo.market_id, mo.observed_date
              FROM observation_conflicts oc
@@ -194,7 +200,8 @@ export async function listForecastCandidateMarkets(client, commodityId) {
               AND oc.fact_type = 'mandi_price'
               AND oc.status <> 'dismissed'
               AND (oc.incoming_record->'values'->>'modal_price') ~ '^[0-9]+(\\.[0-9]+)?$'
-              AND (oc.incoming_record->'values'->>'modal_price')::numeric > 0
+              AND (oc.incoming_record->'values'->>'modal_price')::numeric >= $5
+              AND (oc.incoming_record->'values'->>'modal_price')::numeric <= $6
          ) q
         GROUP BY q.market_id, q.observed_date
      ),
@@ -293,7 +300,14 @@ export async function listForecastCandidateMarkets(client, commodityId) {
         AND u.price_currency = 'INR'
         AND u.price_unit = 'quintal'
       ORDER BY s.name, m.name, m.id::text`,
-    [commodityId, MIN_ELIGIBLE_OBSERVED_DAYS, MIN_ELIGIBLE_COVERAGE_RATIO, MAX_ELIGIBLE_GAP_DAYS],
+    [
+      commodityId,
+      MIN_ELIGIBLE_OBSERVED_DAYS,
+      MIN_ELIGIBLE_COVERAGE_RATIO,
+      MAX_ELIGIBLE_GAP_DAYS,
+      MIN_PLAUSIBLE_QUINTAL_INR,
+      MAX_PLAUSIBLE_QUINTAL_INR,
+    ],
   );
 
   return fetched

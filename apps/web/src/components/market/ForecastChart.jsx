@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { formatDate, formatRupees } from '../../services/agri/format';
+import { formatDate, formatRupees, formatWholeRupees } from '../../services/agri/format';
 
 /**
  * Plots observed historical daily modal prices (solid green line + dots) strictly separate from
@@ -162,8 +162,9 @@ export function ForecastChart({
           <span className="font-bold text-[#9c4c00]">
             {activeForecast.target_date < todayIso ? 'Historical-cutoff estimate' : 'Estimate'} (+
             {activeForecast.horizon_days}d · {formatDate(activeForecast.target_date)}):{' '}
-            {formatRupees(activeForecast.point_price)} (80% band{' '}
-            {formatRupees(activeForecast.lower_price)} – {formatRupees(activeForecast.upper_price)})
+            {formatWholeRupees(activeForecast.point_price)} (80% band{' '}
+            {formatWholeRupees(activeForecast.lower_price)} –{' '}
+            {formatWholeRupees(activeForecast.upper_price)})
           </span>
         ) : activeActual ? (
           <span className="font-bold text-primary">
@@ -296,7 +297,7 @@ export function ForecastChart({
                   onMouseEnter={() => setActiveKey(key)}
                   onClick={() => setActiveKey(key)}
                 >
-                  <title>{`${pt.target_date < todayIso ? 'Historical-cutoff estimate' : 'Forecast'} +${pt.horizon_days}d (${formatDate(pt.target_date)}): ${formatRupees(pt.point_price)} (${formatRupees(pt.lower_price)}–${formatRupees(pt.upper_price)})`}</title>
+                  <title>{`${pt.target_date < todayIso ? 'Historical-cutoff estimate' : 'Forecast'} +${pt.horizon_days}d (${formatDate(pt.target_date)}): ${formatWholeRupees(pt.point_price)} (${formatWholeRupees(pt.lower_price)}–${formatWholeRupees(pt.upper_price)})`}</title>
                 </circle>
               </g>
             );

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createDatabasePool } from '../database/pool.js';
+import { listForecastCandidateMarkets } from '../forecast/repository.js';
 import { checkDisposable } from '../test/disposable.js';
 import { testConfig } from '../test/helpers.js';
 import { document, validate } from '../test/openapi.js';
@@ -254,6 +255,100 @@ describe.runIf(guard.ok)(
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(res.body.data.status).toBe('unavailable');
       expect(res.body.meta.is_live).toBe(false);
+    });
+
+    it('excludes Pothencode-style markets whose >15,000 INR quotes inflate day counts above 365', async () => {
+      const mBad = (
+        await owner.query(
+          `INSERT INTO markets (state_id, name, disambiguator, status) VALUES ($1, $2, $3, 'unverified') RETURNING id`,
+          [ids['S1'], `Pothencode Synth ${tag}`, `pothencode-${tag}`],
+        )
+      ).rows[0].id;
+      const mOk = (
+        await owner.query(
+          `INSERT INTO markets (state_id, name, disambiguator, status) VALUES ($1, $2, $3, 'unverified') RETURNING id`,
+          [ids['S1'], `Valid Synth ${tag}`, `valid-${tag}`],
+        )
+      ).rows[0].id;
+      const badRows = [];
+      const okRows = [];
+      const startMs = Date.parse('2024-01-01T00:00:00Z');
+      // 400 out-of-bounds days (>15,000) + 220 in-bounds days = 620 positive days, only 220 plausible (<365)
+      for (let i = 0; i < 620; i += 1) {
+        const iso = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
+        const modal = i < 400 ? 25000 : 4000;
+        badRows.push([
+          ids['C_POTATO'],
+          mBad,
+          iso,
+          modal - 100,
+          modal + 100,
+          modal,
+          ids['source'],
+          ids['file'],
+          ids['run'],
+          10000 + i,
+          `poth-bad-${tag}-${i}`,
+          sha(`poth-bad-fp-${tag}-${i}`),
+        ]);
+      }
+      // Control market: 370 consecutive plausible days -> eligible
+      for (let i = 0; i < 370; i += 1) {
+        const iso = new Date(startMs + i * 86400_000).toISOString().slice(0, 10);
+        okRows.push([
+          ids['C_POTATO'],
+          mOk,
+          iso,
+          1400,
+          1600,
+          1500,
+          ids['source'],
+          ids['file'],
+          ids['run'],
+          20000 + i,
+          `poth-ok-${tag}-${i}`,
+          sha(`poth-ok-fp-${tag}-${i}`),
+        ]);
+      }
+      const bulkInsert = async (tuples) => {
+        const cols = 12;
+        const placeholders = tuples
+          .map((_, r) => {
+            const base = r * cols;
+            return `($${base + 1}, $${base + 2}, $${base + 3}::date, $${base + 4}, $${base + 5}, $${base + 6}, true, 'INR', 'quintal', 'assumed_from_documentation', $${base + 7}, $${base + 8}, $${base + 9}, $${base + 10}, 'Synth State', 'Synth District', 'Synth Market', 'Potato', $${base + 11}, $${base + 12})`;
+          })
+          .join(', ');
+        const inserted = await owner.query(
+          `INSERT INTO mandi_observations (
+             commodity_id, market_id, observed_date, min_price, max_price, modal_price,
+             is_historical_snapshot, price_currency, price_unit, unit_basis,
+             source_id, source_file_id, ingestion_run_id, source_row_number,
+             source_state_label, source_district_label, source_market_label, source_commodity_label,
+             source_record_key, record_fingerprint
+           ) VALUES ${placeholders} RETURNING id`,
+          tuples.flat(),
+        );
+        for (const row of inserted.rows) observationIds.push(row.id);
+      };
+      await bulkInsert(badRows);
+      await bulkInsert(okRows);
+
+      const client = await owner.connect();
+      try {
+        const cands = await listForecastCandidateMarkets(client, ids['C_POTATO']);
+        const candIds = new Set(cands.map((c) => c.market.id));
+        expect(candIds.has(mBad)).toBe(false);
+        expect(candIds.has(mOk)).toBe(true);
+      } finally {
+        client.release();
+        await owner.query(`DELETE FROM mandi_observations WHERE market_id = ANY($1::uuid[])`, [
+          [mBad, mOk],
+        ]);
+        await owner.query(`DELETE FROM markets WHERE id = ANY($1::uuid[])`, [[mBad, mOk]]);
+        for (let i = observationIds.length - 1; i >= 0; i -= 1) {
+          if (i >= 3) observationIds.splice(i, 1);
+        }
+      }
     });
   },
 );

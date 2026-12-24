@@ -159,12 +159,19 @@ export function DashboardPage() {
   const marketSearch = filterEdits.marketSearch ?? '';
   const searchQuery = useDebounced(marketSearch.trim());
   const compareMarketId = filterEdits.compareMarketId ?? '';
+  const defaultMandiCommodity = useMemo(
+    () =>
+      mandiCommodities.find((c) => c.name.trim().toLowerCase() === 'potato') ??
+      mandiCommodities[0] ??
+      null,
+    [mandiCommodities],
+  );
   const selectedCommodityId = hasOwn(filterEdits, 'commodityId')
     ? (filterEdits.commodityId ?? '')
     : useDefaults
       ? (profileMandiCommodity?.id ?? '')
       : '';
-  const commodityId = selectedCommodityId || mandiCommodities[0]?.id || '';
+  const commodityId = selectedCommodityId || defaultMandiCommodity?.id || '';
   const commodity = mandiCommodities.find((c) => c.id === commodityId) ?? null;
 
   const districts = useDistricts(stateId);

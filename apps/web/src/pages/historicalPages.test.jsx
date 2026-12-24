@@ -1296,4 +1296,111 @@ describe('Saved farmer preferences and cascading filters on Dashboard (Milestone
     ).toBeVisible();
     expect(screen.getByText(/Excluded 1 anomalous quote\(s\) causally/i)).toBeVisible();
   });
+
+  it('defaults Dashboard to Potato when signed out or without a saved crop, and to saved crop when signed in', async () => {
+    const onionId = id(901);
+    const potatoId = id(902);
+    const wheatId = id(903);
+    const customCommodities = () => ({
+      body: {
+        data: [
+          {
+            id: onionId,
+            name: 'Onion',
+            commodity_group: 'Vegetables',
+            coverage: {
+              mandi_daily: {
+                observations: 200,
+                first_date: '2025-01-01',
+                last_date: '2026-12-22',
+              },
+              state_daily: { observations: 0, first_date: null, last_date: null },
+              national_monthly: { observations: 0, first_date: null, last_date: null },
+            },
+          },
+          {
+            id: potatoId,
+            name: 'Potato',
+            commodity_group: 'Vegetables',
+            coverage: {
+              mandi_daily: {
+                observations: 300,
+                first_date: '2025-01-01',
+                last_date: '2026-12-22',
+              },
+              state_daily: { observations: 0, first_date: null, last_date: null },
+              national_monthly: { observations: 0, first_date: null, last_date: null },
+            },
+          },
+          {
+            id: wheatId,
+            name: 'Wheat',
+            commodity_group: 'Cereals',
+            coverage: {
+              mandi_daily: {
+                observations: 150,
+                first_date: '2025-01-01',
+                last_date: '2026-12-22',
+              },
+              state_daily: { observations: 0, first_date: null, last_date: null },
+              national_monthly: { observations: 0, first_date: null, last_date: null },
+            },
+          },
+        ],
+        pagination: { limit: 100, has_more: false, next_cursor: null },
+        meta: { data_status: 'historical_snapshot', is_live: false },
+      },
+    });
+
+    // Signed-out user defaults to Potato (not alphabetically Onion).
+    const outFetch = mockFetch(healthyHandlers({ '/api/v1/commodities': customCommodities }));
+    const { unmount } = renderApp('/dashboard', { fetchImpl: outFetch });
+    await waitFor(() => expect(selectLabelled('Commodity')).toHaveValue(potatoId));
+    unmount();
+
+    // Signed-in user with no saved crop also defaults to Potato.
+    const noCropAuth = createFakeAuth({ user: SIGNED_IN }).service;
+    const noCropFetch = mockFetch(
+      healthyHandlers({
+        '/api/v1/commodities': customCommodities,
+        '/api/v1/me': () => ({
+          body: {
+            data: {
+              state: null,
+              district: null,
+              market: null,
+              commodities: [],
+              updated_at: '2026-12-23T10:00:00.000Z',
+            },
+            meta: { notice: 'Your saved preferences.' },
+          },
+        }),
+      }),
+    );
+    const r2 = renderApp('/dashboard', { fetchImpl: noCropFetch, auth: noCropAuth });
+    await waitFor(() => expect(selectLabelled('Commodity')).toHaveValue(potatoId));
+    r2.unmount();
+
+    // Signed-in user with saved crop Wheat defaults to Wheat.
+    const wheatAuth = createFakeAuth({ user: SIGNED_IN }).service;
+    const wheatFetch = mockFetch(
+      healthyHandlers({
+        '/api/v1/commodities': customCommodities,
+        '/api/v1/me': () => ({
+          body: {
+            data: {
+              state: null,
+              district: null,
+              market: null,
+              commodities: [{ id: wheatId, name: 'Wheat' }],
+              updated_at: '2026-12-23T10:00:00.000Z',
+            },
+            meta: { notice: 'Your saved preferences.' },
+          },
+        }),
+      }),
+    );
+    renderApp('/dashboard', { fetchImpl: wheatFetch, auth: wheatAuth });
+    await waitFor(() => expect(selectLabelled('Commodity')).toHaveValue(wheatId));
+  });
 });

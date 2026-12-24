@@ -5,10 +5,23 @@
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const NUMBER = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+const WHOLE_NUMBER = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
 
 /** @param {number | null | undefined} value */
 export function formatRupees(value) {
   return value === null || value === undefined ? '—' : `₹${NUMBER.format(value)}`;
+}
+
+/**
+ * Display-only whole-rupee formatting (e.g. forecast point estimates and uncertainty bands).
+ * Underlying API values and calculations stay unrounded.
+ *
+ * @param {number | null | undefined} value
+ */
+export function formatWholeRupees(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  const rounded = Math.round(value);
+  return `₹${WHOLE_NUMBER.format(Object.is(rounded, -0) ? 0 : rounded)}`;
 }
 
 /**

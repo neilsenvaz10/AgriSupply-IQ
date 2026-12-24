@@ -781,4 +781,30 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     ).toBeVisible();
     await waitFor(() => expect(directoryRequests).toContain(POTATO_ID));
   });
+
+  it('rounds forecast point, 80% uncertainty range, and half-width to whole INR while keeping actuals and disclosures intact', async () => {
+    const body = makeAvailableForecast();
+    body.data.actuals.series[body.data.actuals.series.length - 1].modal_price = 1525.5;
+    const pt7 = body.data.forecast.points.find((p) => p.horizon_days === 7);
+    pt7.point_price = 1530.5;
+    pt7.lower_price = 1412.25;
+    pt7.upper_price = 1648.75;
+    pt7.interval_half_width = 118.25;
+
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/mandi': () => ({ body }),
+      }),
+    );
+
+    renderApp(`/forecast?commodity_id=${POTATO_ID}&market_id=${MARKETS[0].id}`, { fetchImpl });
+    expect(
+      await screen.findByRole('heading', { name: /Estimated 7-day modal price/i }),
+    ).toBeVisible();
+    expect(screen.getByText('₹1,531')).toBeVisible();
+    expect(screen.getByText('₹1,412 – ₹1,649')).toBeVisible();
+    expect(screen.getByText(/±₹118 historical error band/i)).toBeVisible();
+    // Observed historical daily median retains exact decimal precision.
+    expect(screen.getByText('₹1,525.5')).toBeVisible();
+  });
 });

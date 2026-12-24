@@ -11,6 +11,7 @@ import {
   formatMonth,
   formatRange,
   formatRupees,
+  formatWholeRupees,
 } from './format';
 
 const cov = (m, s, n) => ({
@@ -27,6 +28,15 @@ describe('formatting historical values', () => {
     expect(formatRupees(123456.5)).toBe('₹1,23,456.5');
     expect(formatRupees(null)).toBe('—');
     expect(formatRupees(0)).toBe('₹0');
+  });
+
+  it('formats whole-rupee display values without changing underlying precision', () => {
+    expect(formatWholeRupees(1234.5)).toBe('₹1,235');
+    expect(formatWholeRupees(1234.4)).toBe('₹1,234');
+    expect(formatWholeRupees(123456.75)).toBe('₹1,23,457');
+    expect(formatWholeRupees(-0.2)).toBe('₹0');
+    expect(formatWholeRupees(null)).toBe('—');
+    expect(formatWholeRupees(undefined)).toBe('—');
   });
 
   it('formats ISO dates as text without any time-zone shift', () => {

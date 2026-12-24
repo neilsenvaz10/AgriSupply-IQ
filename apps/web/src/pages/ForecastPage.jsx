@@ -37,7 +37,7 @@ import {
   useOptionalProfile,
   useStates,
 } from '../services/agri';
-import { formatCount, formatDate, formatRupees } from '../services/agri/format';
+import { formatCount, formatDate, formatRupees, formatWholeRupees } from '../services/agri/format';
 import {
   FORECAST_COMMODITY_LABEL,
   isForecastCommodity,
@@ -760,7 +760,7 @@ export function ForecastPage() {
                             : `Predicted (+${selectedPoint.horizon_days}d · ${formatDate(selectedPoint.target_date)})`}
                         </span>
                         <span className="font-headline-md text-headline-md font-extrabold text-on-surface">
-                          {formatRupees(selectedPoint.point_price)}
+                          {formatWholeRupees(selectedPoint.point_price)}
                         </span>
                         <span className="font-label-xs text-label-xs text-on-surface-variant">
                           {isPastTarget
@@ -774,11 +774,12 @@ export function ForecastPage() {
                           80% uncertainty range
                         </span>
                         <span className="font-headline-sm text-headline-sm font-extrabold text-on-surface">
-                          {formatRupees(selectedPoint.lower_price)} –{' '}
-                          {formatRupees(selectedPoint.upper_price)}
+                          {formatWholeRupees(selectedPoint.lower_price)} –{' '}
+                          {formatWholeRupees(selectedPoint.upper_price)}
                         </span>
                         <span className="font-label-xs text-label-xs text-on-surface-variant">
-                          ±{formatRupees(selectedPoint.interval_half_width)} historical error band
+                          ±{formatWholeRupees(selectedPoint.interval_half_width)} historical error
+                          band
                         </span>
                       </div>
 
@@ -824,7 +825,8 @@ export function ForecastPage() {
                             }`}
                           >
                             +{pt.horizon_days}d ({formatDate(pt.target_date)}
-                            {pastPoint ? ' · past cutoff' : ''}): {formatRupees(pt.point_price)}
+                            {pastPoint ? ' · past cutoff' : ''}):{' '}
+                            {formatWholeRupees(pt.point_price)}
                           </button>
                         );
                       })}
