@@ -3,6 +3,33 @@
     "schemas": {
       "ActualDailyPoint": {
         "properties": {
+          "high_intraday_dispersion": {
+            "default": false,
+            "title": "High Intraday Dispersion",
+            "type": "boolean"
+          },
+          "max_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Price"
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Price"
+          },
           "modal_price": {
             "title": "Modal Price",
             "type": "number"
@@ -15,6 +42,17 @@
           "raw_row_count": {
             "title": "Raw Row Count",
             "type": "integer"
+          },
+          "spread_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spread Pct"
           }
         },
         "required": [
@@ -194,6 +232,26 @@
       },
       "EligibilityReport": {
         "properties": {
+          "active_regime": {
+            "anyOf": [
+              {
+                "enum": [
+                  "historical",
+                  "recent"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Regime"
+          },
+          "contiguous_regimes_count": {
+            "default": 0,
+            "title": "Contiguous Regimes Count",
+            "type": "integer"
+          },
           "coverage_ratio": {
             "title": "Coverage Ratio",
             "type": "number"
@@ -411,6 +469,39 @@
             "title": "Points",
             "type": "array"
           },
+          "regime": {
+            "default": "historical",
+            "enum": [
+              "historical",
+              "recent"
+            ],
+            "title": "Regime",
+            "type": "string"
+          },
+          "regime_end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime End Date"
+          },
+          "regime_start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regime Start Date"
+          },
           "selected_model": {
             "enum": [
               "persistence",
@@ -422,6 +513,17 @@
           "selection_reason": {
             "title": "Selection Reason",
             "type": "string"
+          },
+          "separated_recent_observed_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Separated Recent Observed Days"
           }
         },
         "required": [
@@ -728,6 +830,17 @@
               }
             ],
             "title": "Grade"
+          },
+          "is_historical_snapshot": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Historical Snapshot"
           },
           "max_price": {
             "anyOf": [

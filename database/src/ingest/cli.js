@@ -9,6 +9,9 @@
  *   registry:load      load states/UTs and districts            (dry-run unless --write)
  *   import             import datasets D, C, A, B               (dry-run unless --write)
  *   ogd:sync           fetch official data.gov.in daily mandi prices (requires DATA_GOV_IN_API_KEY env, dry-run unless --write)
+ *                      --days N  rolling daily window of the last N days (default 3, max 7; Potato, Onion, Wheat;
+ *                                never creates markets; always re-reads the window; one run at a time; writes a
+ *                                run report). See docs/operations/OGD_DAILY_SYNC_RUNBOOK.md
  *   report             write the quality and alias reports from the database (read-only)
  *
  * SAFETY
@@ -23,15 +26,37 @@
  */
 
 import { readFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs, parseEnv } from 'node:util';
 import pg from 'pg';
 import { DATASETS, DATASET_ORDER } from './adapters/index.js';
 import { runIngestion } from './framework.js';
-import { DEFAULT_OGD_RESOURCE_ID, cleanOgdEndpointReference, readOgdApiKey } from './ogdClient.js';
-import { formatOgdDiagnostics, loadOgdDryRunResolver, syncOgdMandiPrices } from './ogdSync.js';
+import {
+  DEFAULT_OGD_RESOURCE_ID,
+  SECONDARY_OGD_RESOURCE_ID,
+  cleanOgdEndpointReference,
+  readOgdApiKey,
+} from './ogdClient.js';
+import {
+  DAILY_EXIT,
+  DAILY_SYNC_COMMODITIES,
+  DEFAULT_DAILY_SYNC_DAYS,
+  acquireLock,
+  buildRunReport,
+  classifyRun,
+  computeRollingWindow,
+  createTaskRecorder,
+  writeRunReport,
+} from './dailySync.js';
+import {
+  DEFAULT_OGD_SNAPSHOT_ROOT,
+  formatOgdDiagnostics,
+  loadOgdDryRunResolver,
+  syncOgdDateRange,
+  syncOgdMandiPrices,
+} from './ogdSync.js';
 import { loadDecisions, decisionsForSource } from './registry/decisions.js';
 import { readReferenceSet } from './registry/lgd.js';
 import { loadReferenceSet } from './registry/load.js';
@@ -62,11 +87,20 @@ const OPTIONS = /** @type {const} */ ({
   commodity: { type: 'string' },
   market: { type: 'string' },
   'arrival-date': { type: 'string' },
+  'from-date': { type: 'string' },
+  'to-date': { type: 'string' },
+  concurrency: { type: 'string' },
+  'fetch-only': { type: 'boolean', default: false },
+  'strict-records': { type: 'boolean', default: false },
   offset: { type: 'string' },
   'max-pages': { type: 'string' },
   commodities: { type: 'string' },
   'all-commodities': { type: 'boolean', default: false },
   'allow-new-markets': { type: 'boolean', default: false },
+  days: { type: 'string' },
+  'end-date': { type: 'string' },
+  'report-dir': { type: 'string' },
+  'lock-file': { type: 'string' },
   'snapshot-dir': { type: 'string' },
   json: { type: 'boolean', default: false },
   help: { type: 'boolean', default: false },
@@ -311,29 +345,63 @@ export async function main(argv) {
   }
 
   if (command === 'ogd:sync') {
-    readOgdApiKey(process.env);
-    const resourceId = values['resource-id'] ?? DEFAULT_OGD_RESOURCE_ID;
+    // Daily mode (`--days N`): a short rolling window with the approved safeguards.
+    const daily = values.days !== undefined;
+    if (daily && (values['from-date'] || values['to-date'])) {
+      throw new Error('Use either --days (rolling window) or --from-date/--to-date, not both.');
+    }
+    if (daily && (values['allow-new-markets'] || values['all-commodities'])) {
+      throw new Error(
+        'The daily sync never creates markets and never widens the commodity list; remove --allow-new-markets/--all-commodities.',
+      );
+    }
+    const dailyWindow = daily
+      ? computeRollingWindow({
+          days: values.days === '' ? DEFAULT_DAILY_SYNC_DAYS : Number(values.days),
+          endDate: values['end-date'] ?? null,
+        })
+      : null;
+    const fromDate = dailyWindow ? dailyWindow.fromDate : values['from-date'];
+    const toDate = dailyWindow ? dailyWindow.toDate : values['to-date'];
+    if (Boolean(fromDate) !== Boolean(toDate)) {
+      throw new Error('Both --from-date and --to-date must be specified together.');
+    }
+    const hasRange = Boolean(fromDate && toDate);
+    const fetchOnly = Boolean(values['fetch-only']);
+    if (!hasRange) {
+      readOgdApiKey(process.env);
+    }
+    const resourceId =
+      values['resource-id'] ?? (hasRange ? SECONDARY_OGD_RESOURCE_ID : DEFAULT_OGD_RESOURCE_ID);
     const endpointReference = cleanOgdEndpointReference(resourceId);
     const write = Boolean(values.write);
     const decisions = await loadDecisions(DECISIONS_DIR);
     const sourceDecisions = decisionsForSource(decisions, 'ogd_mandi_daily_prices_api');
     const supportedCommodities = values['all-commodities']
       ? null
-      : (values.commodities ?? 'Potato,Onion,Wheat,Tomato,Rice')
+      : (
+          values.commodities ??
+          (daily ? DAILY_SYNC_COMMODITIES.join(',') : 'Potato,Onion,Wheat,Tomato,Rice')
+        )
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
+    const resolvedSnapshotDir = values['snapshot-dir']
+      ? resolve(values['snapshot-dir'])
+      : write || hasRange
+        ? DEFAULT_OGD_SNAPSHOT_ROOT
+        : undefined;
 
     let pool = null;
     /** @type {Awaited<ReturnType<typeof loadOgdDryRunResolver>> | null} */
     let dryRunResolution = null;
-    if (write) {
+    if (write && !fetchOnly) {
       const { name, url } = targetUrl(values);
       const target = describeTarget(url);
       await confirmWrite(
         values,
         [
-          `operation: ogd:sync (${endpointReference})`,
+          `operation: ogd:sync (${endpointReference})${hasRange ? ` [${fromDate}..${toDate}]` : ''}`,
           `database: ${target.host}:${target.port}/${target.database} as role ${target.role} (from ${name})`,
           `supported commodities: ${supportedCommodities ? supportedCommodities.join(', ') : 'all existing registered commodities'}`,
           `allow new unverified markets: ${Boolean(values['allow-new-markets'])}`,
@@ -341,7 +409,7 @@ export async function main(argv) {
         target,
       );
       pool = new pg.Pool({ connectionString: url, max: 3 });
-    } else {
+    } else if (!fetchOnly) {
       dryRunResolution = await loadOgdDryRunResolver({
         env: process.env,
         databaseDir: DATABASE_DIR,
@@ -360,7 +428,123 @@ export async function main(argv) {
       }
     }
 
+    // Daily mode: one run at a time, and a report for every attempt.
+    const syncRoot = resolvedSnapshotDir ?? DEFAULT_OGD_SNAPSHOT_ROOT;
+    const reportDir = values['report-dir']
+      ? resolve(values['report-dir'])
+      : join(syncRoot, '_daily-sync', 'reports');
+    const lock = daily
+      ? acquireLock(
+          values['lock-file']
+            ? resolve(values['lock-file'])
+            : join(syncRoot, '_daily-sync', 'daily-sync.lock'),
+        )
+      : null;
+    if (lock && !lock.acquired) {
+      console.error(
+        `Another daily sync is already running (started ${lock.heldSince ?? 'at an unknown time'}). Nothing was done.`,
+      );
+      await pool?.end();
+      return DAILY_EXIT.LOCKED;
+    }
+    const startedAt = new Date();
+    const recorder = daily ? createTaskRecorder() : null;
+    const rangeCommodities = values.commodity
+      ? [values.commodity]
+      : (supportedCommodities ?? ['Potato', 'Onion', 'Wheat', 'Tomato', 'Rice']);
+    const dailyConcurrency = Math.min(Math.max(1, Number(values.concurrency ?? 1)), 2);
+    const dailyMode = fetchOnly ? 'fetch-only' : write ? 'write' : 'dry-run';
+
     try {
+      if (hasRange) {
+        /** @type {Awaited<ReturnType<typeof syncOgdDateRange>> | null} */
+        let rangeResult = null;
+        /** @type {unknown} */
+        let failure;
+        try {
+          rangeResult = await syncOgdDateRange({
+            mode: write && !fetchOnly ? 'write' : 'dry-run',
+            ...(pool ? { pool } : {}),
+            ...(dryRunResolution ? { dryRunResolver: () => dryRunResolution.resolver } : {}),
+            decisions: sourceDecisions,
+            resourceId,
+            fromDate: /** @type {string} */ (fromDate),
+            toDate: /** @type {string} */ (toDate),
+            commodities: rangeCommodities,
+            supportedCommodities,
+            allowNewMarkets: daily ? false : Boolean(values['allow-new-markets']),
+            snapshotDir: /** @type {string} */ (resolvedSnapshotDir),
+            ...(values.limit ? { limit: Number(values.limit) } : {}),
+            ...(values['max-pages'] ? { maxPages: Number(values['max-pages']) } : {}),
+            ...(daily
+              ? { concurrency: dailyConcurrency, reuseCachedSnapshots: false }
+              : values.concurrency
+                ? { concurrency: Number(values.concurrency) }
+                : {}),
+            fetchOnly,
+            onStep: (step) => {
+              recorder?.onStep(step);
+              if (!values.json) {
+                const detail =
+                  step.phase === 'ingest'
+                    ? `${write && !fetchOnly ? 'loaded' : 'would load'} ${step.loaded}, duplicate ${step.duplicate}, quarantined ${step.rejected}`
+                    : `${step.rows} rows`;
+                console.log(`  [${step.phase}] ${step.isoDate} ${step.commodity}: ${detail}`);
+              }
+            },
+          });
+        } catch (error) {
+          failure = error;
+        }
+
+        if (daily && dailyWindow) {
+          // A report for every attempt, successful or not; it never holds credentials.
+          const outcome = failure
+            ? {
+                status: 'failed',
+                exitCode: DAILY_EXIT.FAILED,
+                reason: 'the sync stopped with an error',
+              }
+            : classifyRun(/** @type {any} */ (rangeResult), { fetchOnly });
+          const report = buildRunReport({
+            startedAt,
+            finishedAt: new Date(),
+            mode: dailyMode,
+            resourceId,
+            window: dailyWindow,
+            commodities: rangeCommodities,
+            allowNewMarkets: false,
+            concurrency: dailyConcurrency,
+            tasks: recorder?.tasks() ?? [],
+            totals: rangeResult,
+            outcome,
+            ...(failure ? { error: failure } : {}),
+            apiKey: process.env['DATA_GOV_IN_API_KEY'] ?? null,
+          });
+          const reportPath = writeRunReport(reportDir, report);
+          console.log(
+            `OGD daily sync [${dailyMode}] ${dailyWindow.fromDate}..${dailyWindow.toDate}: ${outcome.status.toUpperCase()}${outcome.reason ? ` (${outcome.reason})` : ''}; report ${reportPath}`,
+          );
+          if (rangeResult) {
+            console.log(
+              `  tasks=${rangeResult.completedTasks}/${rangeResult.totalTasks}, api_rows=${rangeResult.totalApiRecords}, loaded=${rangeResult.loaded}, would_load=${rangeResult.wouldLoad}, duplicate=${rangeResult.duplicate}, conflicting=${rangeResult.conflicting}, rejected=${rangeResult.rejected}`,
+            );
+          }
+          if (failure) throw failure;
+          return outcome.exitCode;
+        }
+
+        if (failure) throw failure;
+        const done = /** @type {NonNullable<typeof rangeResult>} */ (rangeResult);
+        console.log(
+          `OGD range sync: ${endpointReference} (${done.fromDate}..${done.toDate}) tasks=${done.completedTasks}/${done.totalTasks}, api_rows=${done.totalApiRecords}, fetched=${done.fetchedFromApi}, reused=${done.reusedFromSnapshot}, loaded=${done.loaded}, duplicate=${done.duplicate}, rejected=${done.rejected}`,
+        );
+        if (values.json) {
+          console.log(JSON.stringify(done, null, 2));
+        }
+        return 0;
+      }
+
       const result = await syncOgdMandiPrices({
         mode: write ? 'write' : 'dry-run',
         ...(pool ? { pool } : {}),
@@ -371,7 +555,8 @@ export async function main(argv) {
         ...(values.offset ? { offset: Number(values.offset) } : {}),
         ...(values['max-pages'] ? { maxPages: Number(values['max-pages']) } : {}),
         ...(values['batch-size'] ? { batchSize: Number(values['batch-size']) } : {}),
-        ...(values['snapshot-dir'] ? { snapshotDir: values['snapshot-dir'] } : {}),
+        ...(resolvedSnapshotDir ? { snapshotDir: resolvedSnapshotDir } : {}),
+        ...(values['strict-records'] ? { strictRecords: true } : {}),
         supportedCommodities,
         allowNewMarkets: Boolean(values['allow-new-markets']),
         filters: {
@@ -409,6 +594,7 @@ export async function main(argv) {
       }
       return 0;
     } finally {
+      lock?.acquired && lock.release();
       await pool?.end();
     }
   }

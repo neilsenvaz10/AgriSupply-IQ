@@ -2,6 +2,44 @@ import { createHash } from 'node:crypto';
 import { rows } from './db.js';
 import { encodeCursor, invalid, likeEscape } from './params.js';
 import { classifyMandiFreshness, day, num, stateMappingStatus } from './policy.js';
+import {
+  computeLatestRepresentativePrices,
+  summarizeMandiRepresentativeWindow,
+} from './representativePrice.js';
+
+const CAUSAL_LOOKBACK_DAYS = 60;
+
+/** Shifts an ISO `YYYY-MM-DD` date by `deltaDays` UTC calendar days. */
+function shiftIsoDate(isoDate, deltaDays) {
+  const ms = Date.parse(`${isoDate}T00:00:00Z`) + deltaDays * 86_400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** Expands grouped SQL `array_agg` candidate rows (or passes through flat quote rows cleanly). */
+function expandCandidateRows(sqlRows) {
+  /** @type {any[]} */
+  const expanded = [];
+  for (const r of sqlRows) {
+    if (Array.isArray(r.modals)) {
+      for (let i = 0; i < r.modals.length; i += 1) {
+        expanded.push({
+          market_id: r.market_id,
+          observed_date: r.observed_date,
+          modal_price: r.modals[i],
+          min_price: Array.isArray(r.mins) ? r.mins[i] : null,
+          max_price: Array.isArray(r.maxs) ? r.maxs[i] : null,
+          price_currency: r.price_currency,
+          price_unit: r.price_unit,
+          unit_basis: r.unit_basis,
+          sql_daily_median: r.sql_daily_median ?? null,
+        });
+      }
+    } else {
+      expanded.push(r);
+    }
+  }
+  return expanded;
+}
 
 /**
  * Parameterized, read-only SQL for the historical market endpoints.
@@ -550,6 +588,83 @@ export async function getMandiPricesSummary(c, p) {
   const count = agg?.observation_count ?? 0;
   const mixedUnits = unitRows.length > 1;
   const singleUnit = unitRows.length === 1 ? unitRows[0] : null;
+
+  const repWhereBase = where();
+  repWhereBase.add('o.commodity_id = ?', p.commodity_id);
+  repWhereBase.add('o.observed_date >= ?::date', shiftIsoDate(p.from, -CAUSAL_LOOKBACK_DAYS));
+  repWhereBase.add('o.observed_date <= ?::date', p.to);
+  if (p.state_id) repWhereBase.add('m.state_id = ?', p.state_id);
+  if (p.district_id) repWhereBase.add('m.district_id = ?', p.district_id);
+  if (p.market_id) repWhereBase.add('o.market_id = ?', p.market_id);
+  if (p.district_status === 'resolved') repWhereBase.raw('m.district_id IS NOT NULL');
+  else if (p.district_status === 'unresolved') repWhereBase.raw('m.district_id IS NULL');
+
+  const repSqlBase = repWhereBase.sql();
+  const repSqlConflict = repSqlBase
+    .replaceAll('o.commodity_id', 'mo.commodity_id')
+    .replaceAll('o.observed_date', 'mo.observed_date')
+    .replaceAll('o.market_id', 'mo.market_id');
+
+  const repSqlRows =
+    count === 0 || mixedUnits
+      ? []
+      : await rows(
+          c,
+          `WITH rep_candidates AS (
+             SELECT o.market_id,
+                    o.observed_date::text AS observed_date,
+                    o.modal_price::float8 AS modal_price,
+                    o.min_price::float8 AS min_price,
+                    o.max_price::float8 AS max_price,
+                    o.price_currency,
+                    o.price_unit,
+                    o.unit_basis
+               FROM mandi_observations o
+               JOIN markets m ON m.id = o.market_id
+               ${repSqlBase}
+                AND o.modal_price IS NOT NULL
+                AND o.modal_price > 0
+             UNION ALL
+             SELECT mo.market_id,
+                    mo.observed_date::text AS observed_date,
+                    (oc.incoming_record->'values'->>'modal_price')::float8 AS modal_price,
+                    CASE WHEN (oc.incoming_record->'values'->>'min_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         THEN (oc.incoming_record->'values'->>'min_price')::float8 END AS min_price,
+                    CASE WHEN (oc.incoming_record->'values'->>'max_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         THEN (oc.incoming_record->'values'->>'max_price')::float8 END AS max_price,
+                    COALESCE(oc.incoming_record->'values'->>'price_currency', mo.price_currency) AS price_currency,
+                    COALESCE(oc.incoming_record->'values'->>'price_unit', mo.price_unit) AS price_unit,
+                    COALESCE(oc.incoming_record->'values'->>'unit_basis', mo.unit_basis) AS unit_basis
+               FROM observation_conflicts oc
+               JOIN mandi_observations mo ON mo.id = oc.mandi_observation_id
+               JOIN markets m ON m.id = mo.market_id
+               ${repSqlConflict}
+                AND oc.fact_type = 'mandi_price'
+                AND oc.status <> 'dismissed'
+                AND (oc.incoming_record->'values'->>'modal_price') ~ '^[0-9]+(\\.[0-9]+)?$'
+                AND (oc.incoming_record->'values'->>'modal_price')::float8 > 0
+           )
+           SELECT rc.market_id,
+                  rc.observed_date,
+                  rc.price_currency,
+                  rc.price_unit,
+                  rc.unit_basis,
+                  array_agg(rc.modal_price ORDER BY rc.modal_price) AS modals,
+                  array_agg(rc.min_price ORDER BY rc.modal_price) AS mins,
+                  array_agg(rc.max_price ORDER BY rc.modal_price) AS maxs,
+                  round((percentile_cont(0.5) WITHIN GROUP (ORDER BY rc.modal_price)
+                    FILTER (WHERE rc.modal_price BETWEEN 100 AND 15000))::numeric, 2)::float8 AS sql_daily_median
+             FROM rep_candidates rc
+            GROUP BY rc.market_id, rc.observed_date, rc.price_currency, rc.price_unit, rc.unit_basis
+            ORDER BY rc.market_id, rc.observed_date`,
+          repWhereBase.values,
+        );
+
+  const repWindow = summarizeMandiRepresentativeWindow(expandCandidateRows(repSqlRows), {
+    from: p.from,
+    to: p.to,
+    forceMixedUnits: mixedUnits,
+  });
   const hasApiUpdates = Number(agg?.api_observation_count ?? 0) > 0;
   const freshness = classifyMandiFreshness({
     hasApiUpdates,
@@ -568,6 +683,7 @@ export async function getMandiPricesSummary(c, p) {
       avg_modal_price: count === 0 || mixedUnits ? null : num(agg.avg_modal_price),
       min_price: count === 0 || mixedUnits ? null : num(agg.min_price),
       max_price: count === 0 || mixedUnits ? null : num(agg.max_price),
+      ...repWindow.summary,
       first_observed_date: count === 0 ? null : agg.first_observed_date,
       last_observed_date: count === 0 ? null : agg.last_observed_date,
       price_currency: mixedUnits ? null : (singleUnit?.price_currency ?? null),
@@ -576,14 +692,22 @@ export async function getMandiPricesSummary(c, p) {
       mixed_units: mixedUnits,
       sources: sourceRows.map((s) => ({ code: s.code, name: s.name })),
     },
-    series: seriesRows.map((r) => ({
-      observed_date: r.observed_date,
-      avg_modal_price: mixedUnits ? null : num(r.avg_modal_price),
-      min_price: mixedUnits ? null : num(r.min_price),
-      max_price: mixedUnits ? null : num(r.max_price),
-      observation_count: r.observation_count,
-      market_count: r.market_count,
-    })),
+    series: seriesRows.map((r) => {
+      const repDay = repWindow.byDate.get(r.observed_date);
+      return {
+        observed_date: r.observed_date,
+        avg_modal_price: mixedUnits ? null : num(r.avg_modal_price),
+        min_price: mixedUnits ? null : num(r.min_price),
+        max_price: mixedUnits ? null : num(r.max_price),
+        observation_count: r.observation_count,
+        market_count: r.market_count,
+        representative_modal_price: repDay?.representative_modal_price ?? null,
+        quote_count: repDay?.quote_count ?? 0,
+        screened_outlier_count: repDay?.screened_outlier_count ?? 0,
+        spread_pct: repDay?.spread_pct ?? null,
+        high_intraday_dispersion: repDay?.high_intraday_dispersion ?? false,
+      };
+    }),
   };
 }
 
@@ -1163,6 +1287,77 @@ export async function listLatestMandiPrices(c, p) {
     scope,
   ]);
 
+  /** @type {Map<string, string>} */
+  const targetDatesByMarket = new Map(page.map((r) => [r.market_id, r.observed_date]));
+  const repLatestSqlRows =
+    page.length > 0
+      ? await rows(
+          c,
+          `WITH pairs AS (
+             SELECT u.market_id, u.latest_date
+               FROM unnest($2::uuid[], $3::date[]) AS u(market_id, latest_date)
+           ),
+           rep_latest_quotes AS (
+             SELECT o.market_id,
+                    o.observed_date::text AS observed_date,
+                    o.modal_price::float8 AS modal_price,
+                    o.min_price::float8 AS min_price,
+                    o.max_price::float8 AS max_price,
+                    o.price_currency,
+                    o.price_unit,
+                    o.unit_basis
+               FROM pairs p
+               JOIN mandi_observations o
+                 ON o.market_id = p.market_id
+                AND o.commodity_id = $1::uuid
+                AND o.observed_date BETWEEN (p.latest_date - INTERVAL '${CAUSAL_LOOKBACK_DAYS} days')::date AND p.latest_date
+             UNION ALL
+             SELECT mo.market_id,
+                    mo.observed_date::text AS observed_date,
+                    (oc.incoming_record->'values'->>'modal_price')::float8 AS modal_price,
+                    CASE WHEN (oc.incoming_record->'values'->>'min_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         THEN (oc.incoming_record->'values'->>'min_price')::float8 END AS min_price,
+                    CASE WHEN (oc.incoming_record->'values'->>'max_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                         THEN (oc.incoming_record->'values'->>'max_price')::float8 END AS max_price,
+                    COALESCE(oc.incoming_record->'values'->>'price_currency', mo.price_currency) AS price_currency,
+                    COALESCE(oc.incoming_record->'values'->>'price_unit', mo.price_unit) AS price_unit,
+                    COALESCE(oc.incoming_record->'values'->>'unit_basis', mo.unit_basis) AS unit_basis
+               FROM pairs p
+               JOIN mandi_observations mo
+                 ON mo.market_id = p.market_id
+                AND mo.commodity_id = $1::uuid
+                AND mo.observed_date BETWEEN (p.latest_date - INTERVAL '${CAUSAL_LOOKBACK_DAYS} days')::date AND p.latest_date
+               JOIN observation_conflicts oc
+                 ON oc.mandi_observation_id = mo.id
+                AND oc.fact_type = 'mandi_price'
+                AND oc.status <> 'dismissed'
+              WHERE (oc.incoming_record->'values'->>'modal_price') ~ '^[0-9]+(\\.[0-9]+)?$'
+           )
+           SELECT q.market_id,
+                  q.observed_date,
+                  q.price_currency,
+                  q.price_unit,
+                  q.unit_basis,
+                  array_agg(q.modal_price ORDER BY q.modal_price) AS modals,
+                  array_agg(q.min_price ORDER BY q.modal_price) AS mins,
+                  array_agg(q.max_price ORDER BY q.modal_price) AS maxs,
+                  round((percentile_cont(0.5) WITHIN GROUP (ORDER BY q.modal_price)
+                    FILTER (WHERE q.modal_price BETWEEN 100 AND 15000))::numeric, 2)::float8 AS sql_daily_median
+             FROM rep_latest_quotes q
+            GROUP BY q.market_id, q.observed_date, q.price_currency, q.price_unit, q.unit_basis
+            ORDER BY q.market_id, q.observed_date`,
+          [p.commodity_id, page.map((r) => r.market_id), page.map((r) => r.observed_date)],
+        )
+      : [];
+
+  const repByMarket =
+    repLatestSqlRows.length > 0
+      ? computeLatestRepresentativePrices(
+          expandCandidateRows(repLatestSqlRows),
+          targetDatesByMarket,
+        )
+      : null;
+
   // The newest observation date in the same scope (commodity, state, district). The client uses it
   // as the reference date for "N days before the reference date"; it is a property of the data, not
   // of the request.
@@ -1180,10 +1375,14 @@ export async function listLatestMandiPrices(c, p) {
   return {
     pagination,
     referenceDate: reference?.reference_date ?? null,
-    data: page.map((r) => ({
-      ...mandiView(r),
-      latest_observation_date: r.observed_date,
-      observations_on_latest_date: r.observations_on_latest_date,
-    })),
+    data: page.map((r) => {
+      const rep = repByMarket?.get(r.market_id);
+      return {
+        ...mandiView(r),
+        latest_observation_date: r.observed_date,
+        observations_on_latest_date: r.observations_on_latest_date,
+        ...(rep ? { representative_price: rep } : {}),
+      };
+    }),
   };
 }

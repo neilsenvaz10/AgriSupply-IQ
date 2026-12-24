@@ -33,7 +33,11 @@ const DEFAULT_HORIZONS = [1, 3, 7];
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CANDIDATE_QUERY_TIMEOUT_MS = 20_000;
 const VERIFY_CONCURRENCY = 6;
-const SUPPORTED_COMMODITY_NAMES = ['Potato'];
+// Commodities with enough continuous daily mandi history to be forecast. The intelligence service
+// holds the same list (SUPPORTED_COMMODITIES) and re-checks it; per-market eligibility, backtests and
+// interval calibration are still evaluated for every request.
+const SUPPORTED_COMMODITY_NAMES = ['Potato', 'Onion', 'Wheat'];
+const SUPPORTED_COMMODITY_LABEL = 'Potato, Onion and Wheat';
 
 /**
  * @param {readonly [string, string, string]} a
@@ -85,11 +89,13 @@ function horizonsRule() {
  * @param {any} market
  */
 function buildEmptyObservationsUnavailable(commodity, market) {
-  const supportedCommodity = String(commodity.name).trim().toLowerCase() === 'potato';
+  const supportedCommodity = SUPPORTED_COMMODITY_NAMES.some(
+    (name) => name.toLowerCase() === String(commodity.name).trim().toLowerCase(),
+  );
   const reasons = [];
   if (!supportedCommodity) {
     reasons.push(
-      'commodity_not_supported: Milestone 12.1 currently enables eligible Potato mandis only.',
+      `commodity_not_supported: forecasts currently cover eligible ${SUPPORTED_COMMODITY_LABEL} mandis only.`,
     );
   }
   reasons.push(
@@ -229,6 +235,7 @@ export function createForecastRouter(pool, options = {}) {
             last_observed_date:
               mlResult.actuals?.last_observed_date ?? candidate.last_observed_date,
             cutoff_date: mlResult.forecast.cutoff_date,
+            ...(mlResult.forecast.regime ? { regime: mlResult.forecast.regime } : {}),
           },
           selected_model: mlResult.forecast.selected_model,
         }
@@ -302,8 +309,7 @@ export function createForecastRouter(pool, options = {}) {
           meta: {
             ...DATA_STATUS,
             is_live: false,
-            notice:
-              'Forecasts are currently available for eligible Potato mandis passing continuity and backtest checks.',
+            notice: `Forecasts are currently available for eligible ${SUPPORTED_COMMODITY_LABEL} mandis passing continuity and backtest checks.`,
             granularity: GRANULARITY.MANDI,
             endpoint: 'eligible_forecast_markets',
             unit_note: UNIT_NOTES.mandi_daily,

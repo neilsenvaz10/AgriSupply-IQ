@@ -38,6 +38,10 @@ import {
   useStates,
 } from '../services/agri';
 import { formatCount, formatDate, formatRupees } from '../services/agri/format';
+import {
+  FORECAST_COMMODITY_LABEL,
+  isForecastCommodity,
+} from '../services/agri/forecastCommodities';
 import { useAuth } from '../services/auth/context';
 
 const DATASET_CUTOFF_ISO = '2025-06-11';
@@ -85,7 +89,7 @@ function explainUnavailable(result) {
   const reason = String(result.reason ?? '');
   const elig = result.eligibility ?? {};
   if (!elig.supported_commodity || reason.includes('commodity_not_supported')) {
-    return 'Only Potato currently has enough continuous daily history for short-term forecasts.';
+    return `Forecasts currently cover ${FORECAST_COMMODITY_LABEL} only, the crops with enough continuous daily price history for short-term forecasts.`;
   }
   if (reason.includes('excessive_gap')) {
     const maxGap = elig.max_gap_days ?? 'many';
@@ -160,11 +164,6 @@ export function ForecastPage() {
   const marketDetailQuery = useMarketDetail(
     marketId && directory.status === 'ready' && !inDirectory ? marketId : '',
   );
-  const eligibleMarketsQuery = useEligibleForecastMarkets({
-    stateId: discoveryStateId,
-    q: discoveryQueryText,
-  });
-
   const mandiCommodities = useMemo(
     () =>
       catalogue.status === 'ready'
@@ -178,32 +177,46 @@ export function ForecastPage() {
     [mandiCommodities],
   );
 
-  // Default to Potato because it is currently the supported mandi forecasting commodity.
-  const defaultCommodityId = potatoCommodity?.id ?? mandiCommodities[0]?.id ?? '';
+  // Default to the farmer's first saved forecastable crop, otherwise Potato (the crop with the most
+  // forecast-ready markets), otherwise the first crop with mandi data.
+  const savedForecastableCrop = useMemo(() => {
+    const mandiIds = new Set(mandiCommodities.map((c) => c.id));
+    return (
+      (profile?.commodities ?? []).find((c) => mandiIds.has(c.id) && isForecastCommodity(c.name)) ??
+      null
+    );
+  }, [profile, mandiCommodities]);
+  const defaultCommodityId =
+    savedForecastableCrop?.id ?? potatoCommodity?.id ?? mandiCommodities[0]?.id ?? '';
   const selectedCommodityId = hasOwn(filterEdits, 'commodityId')
     ? (filterEdits.commodityId ?? '')
     : initialCommodityParam || defaultCommodityId;
   const commodityId = selectedCommodityId || defaultCommodityId;
   const selectedCommodity = mandiCommodities.find((c) => c.id === commodityId) ?? null;
+  const forecastCropName = selectedCommodity?.name ?? 'Potato';
+
+  // The forecast-ready directory follows the SELECTED crop (the API would otherwise answer with
+  // Potato). It waits until the crop is known so it never flashes another crop's list.
+  const eligibleMarketsQuery = useEligibleForecastMarkets(
+    { commodityId, stateId: discoveryStateId, q: discoveryQueryText },
+    { enabled: Boolean(commodityId) },
+  );
 
   const profileSavedCrops = useMemo(() => profile?.commodities ?? [], [profile]);
-  const profileHasPotato = Boolean(
-    potatoCommodity && profileSavedCrops.some((c) => c.id === potatoCommodity.id),
-  );
+  // A saved crop with mandi data that cannot be forecast yet (shown only when none can).
   const firstSavedNonPotatoMandiCrop = useMemo(() => {
-    if (profileHasPotato || profileSavedCrops.length === 0) return null;
+    if (savedForecastableCrop || profileSavedCrops.length === 0) return null;
     const mandiIds = new Set(mandiCommodities.map((c) => c.id));
     return profileSavedCrops.find((c) => mandiIds.has(c.id)) ?? null;
-  }, [profileHasPotato, profileSavedCrops, mandiCommodities]);
+  }, [savedForecastableCrop, profileSavedCrops, mandiCommodities]);
 
   const commodityOptions = useMemo(
     () =>
       mandiCommodities.map((c) => ({
         value: c.id,
-        label:
-          c.name.trim().toLowerCase() === 'potato'
-            ? `${c.name} (forecast-ready markets available)`
-            : `${c.name} (check eligibility)`,
+        label: isForecastCommodity(c.name)
+          ? `${c.name} (forecast-ready markets available)`
+          : `${c.name} (forecast not available yet)`,
       })),
     [mandiCommodities],
   );
@@ -305,12 +318,14 @@ export function ForecastPage() {
     freshness?.historical_last_date ??
     cov?.granularities?.mandi_daily?.last_date ??
     DATASET_CUTOFF_ISO;
-  const hasIsolatedApiBatch = Boolean(
+  // Official OGD daily records that extend the archive. Whether a given mandi's series is continuous
+  // across both is decided per mandi (its own cutoff and regime are shown with its forecast).
+  const hasApiUpdates = Boolean(
     freshness?.has_verified_api_updates &&
     freshness?.api_last_date &&
     freshness.api_last_date !== continuousArchiveEnd,
   );
-  const isolatedBatchDate = hasIsolatedApiBatch ? freshness?.api_last_date : null;
+  const apiUpdatesThrough = hasApiUpdates ? freshness?.api_last_date : null;
 
   const activeResult = forecastQuery.status === 'ready' ? forecastQuery.data.result : null;
   const activeCutoff =
@@ -339,24 +354,21 @@ export function ForecastPage() {
           <>
             <HistoricalBadge>Historical cutoff · not live</HistoricalBadge>
             <Chip icon="event">Archive ends {formatDate(continuousArchiveEnd)}</Chip>
-            {isolatedBatchDate ? (
-              <Chip icon="sync" tone="caution">
-                Isolated OGD batch: {formatDate(isolatedBatchDate)}
-              </Chip>
+            {apiUpdatesThrough ? (
+              <Chip icon="sync">OGD daily updates through {formatDate(apiUpdatesThrough)}</Chip>
             ) : null}
-            <Chip icon="eco">Potato supported · 1, 3 &amp; 7 days</Chip>
+            <Chip icon="eco">Potato, Onion &amp; Wheat · 1, 3 &amp; 7 days</Chip>
           </>
         }
       />
 
       <InfoBanner icon="info">
-        <strong className="font-bold">Important historical disclosure:</strong> Continuous
-        historical mandi archive records end on{' '}
-        <strong className="font-bold">{formatDate(continuousArchiveEnd)}</strong>
-        {isolatedBatchDate
-          ? ` (an isolated OGD daily batch on ${formatDate(isolatedBatchDate)} exists outside the continuous daily series)`
+        <strong className="font-bold">Important historical disclosure:</strong> The historical mandi
+        archive ends on <strong className="font-bold">{formatDate(continuousArchiveEnd)}</strong>
+        {apiUpdatesThrough
+          ? `; official OGD daily records extend it to ${formatDate(apiUpdatesThrough)} for mandis that report continuously`
           : ''}
-        . Any forecast here is a statistical estimate anchored to the selected mandi’s historical
+        . Any forecast here is a statistical estimate anchored to the selected mandi’s own data
         cutoff (<strong className="font-bold">{formatDate(activeCutoff)}</strong>) —{' '}
         <strong className="font-bold">not a live market quote</strong>,{' '}
         <strong className="font-bold">
@@ -402,8 +414,8 @@ export function ForecastPage() {
                     {firstSavedNonPotatoMandiCrop ? (
                       <div className="flex flex-wrap items-center gap-2 pt-0.5">
                         <span>
-                          Your saved crop ({firstSavedNonPotatoMandiCrop.name}) has no continuous
-                          forecast model yet; defaulting to Potato.
+                          Your saved crop ({firstSavedNonPotatoMandiCrop.name}) cannot be forecast
+                          yet (forecasts cover {FORECAST_COMMODITY_LABEL}); defaulting to Potato.
                         </span>
                         <button
                           type="button"
@@ -473,8 +485,8 @@ export function ForecastPage() {
               onChange={(value) => setFilterEdits((prev) => ({ ...prev, commodityId: value }))}
             />
             <p className="font-label-xs text-label-xs text-on-surface-variant">
-              Defaults to Potato because it currently has markets passing continuity checks; other
-              commodities report an unavailable explanation.
+              Forecasts cover {FORECAST_COMMODITY_LABEL}, the crops with markets passing the
+              continuity checks; other commodities report an unavailable explanation.
             </p>
 
             <RegistrySelect
@@ -611,7 +623,7 @@ export function ForecastPage() {
                   title="No mandi selected yet"
                   message={
                     selectedCommodity
-                      ? `Choose a market on the left or pick a forecast-ready Potato mandi below to inspect recent ${selectedCommodity.name} prices and see whether a 1-, 3-, or 7-day forecast is available.`
+                      ? `Choose a market on the left or pick a forecast-ready ${forecastCropName} mandi below to inspect recent ${selectedCommodity.name} prices and see whether a 1-, 3-, or 7-day forecast is available.`
                       : 'Choose a commodity and a market on the left to check forecast availability.'
                   }
                 />
@@ -726,9 +738,14 @@ export function ForecastPage() {
                         </p>
                         {seriesStart && seriesEnd ? (
                           <p className="font-label-xs text-label-xs text-on-surface-variant">
-                            Last continuous historical series: {formatDate(seriesStart)} –{' '}
-                            {formatDate(seriesEnd)} (
+                            {forecast.regime === 'recent'
+                              ? 'Active recent continuous series: '
+                              : 'Last continuous historical series: '}
+                            {formatDate(seriesStart)} – {formatDate(seriesEnd)} (
                             {formatCount(result.actuals.observed_days_count)} observed days)
+                            {forecast.separated_recent_observed_days
+                              ? ` · Isolated recent updates (${forecast.separated_recent_observed_days}d through ${formatDate(forecast.dataset_last_observed_date)}) held separately`
+                              : ''}
                           </p>
                         ) : null}
                       </div>
@@ -773,8 +790,21 @@ export function ForecastPage() {
                           {lastActual ? formatRupees(lastActual.modal_price) : '—'}
                         </span>
                         <span className="font-label-xs text-label-xs text-on-surface-variant">
-                          Historical actual modal price
+                          Historical daily median ({formatCount(lastActual?.raw_row_count ?? 1)}{' '}
+                          {(lastActual?.raw_row_count ?? 1) === 1 ? 'quote' : 'quotes'})
                         </span>
+                        {lastActual?.high_intraday_dispersion ? (
+                          <Chip icon="warning" tone="caution">
+                            Multiple lots (&gt;20% spread
+                            {lastActual.min_price !== null &&
+                            lastActual.min_price !== undefined &&
+                            lastActual.max_price !== null &&
+                            lastActual.max_price !== undefined
+                              ? `: ${formatRupees(lastActual.min_price)}–${formatRupees(lastActual.max_price)}`
+                              : ''}
+                            )
+                          </Chip>
+                        ) : null}
                       </div>
                     </div>
 
@@ -905,7 +935,7 @@ export function ForecastPage() {
                   id="eligible-markets-heading"
                   className="font-headline-sm text-headline-sm font-extrabold"
                 >
-                  Forecast-ready Potato mandis
+                  Forecast-ready {forecastCropName} mandis
                 </h2>
                 <p className="font-label-xs text-label-xs text-on-surface-variant">
                   Mandis verified against chronological backtest &amp; continuity rules (≥365 clean
@@ -917,7 +947,7 @@ export function ForecastPage() {
 
             <div className="flex flex-col gap-space-xs">
               <SearchField
-                label="Search forecast-ready Potato mandis"
+                label={`Search forecast-ready ${forecastCropName} mandis`}
                 placeholder="Filter forecast-ready mandis by name…"
                 value={discoverySearch}
                 onChange={setDiscoverySearch}
@@ -959,8 +989,13 @@ export function ForecastPage() {
               ) : null}
             </div>
 
-            {eligibleMarketsQuery.status === 'loading' ? (
-              <div role="status" aria-busy="true" aria-label="Loading forecast-ready Potato mandis">
+            {eligibleMarketsQuery.status === 'loading' ||
+            (eligibleMarketsQuery.status === 'unavailable' && catalogue.status === 'loading') ? (
+              <div
+                role="status"
+                aria-busy="true"
+                aria-label={`Loading forecast-ready ${forecastCropName} mandis`}
+              >
                 <SkeletonCard lines={3} />
               </div>
             ) : eligibleMarketsQuery.status === 'error' ? (
@@ -969,7 +1004,7 @@ export function ForecastPage() {
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-container-low p-space-sm font-label-xs text-label-xs text-on-surface-variant"
               >
                 <span>
-                  Could not load the verified Potato mandi directory right now (
+                  Could not load the verified {forecastCropName} mandi directory right now (
                   {eligibleMarketsQuery.reason}). You can still select any market manually above.
                 </span>
                 <button
@@ -983,7 +1018,11 @@ export function ForecastPage() {
             ) : eligibleMarketsQuery.items.length === 0 ? (
               <EmptyState
                 icon="search_off"
-                message="No Potato mandis in this filter meet the continuity criteria (≥365 clean days, ≥60% coverage, ≤31-day gap)."
+                message={
+                  selectedCommodity && !isForecastCommodity(selectedCommodity.name)
+                    ? `Forecasts currently cover ${FORECAST_COMMODITY_LABEL} only.`
+                    : `No ${forecastCropName} mandis in this filter meet the continuity criteria (≥365 clean days, ≥60% coverage, ≤31-day gap).`
+                }
               >
                 {discoveryStateId || discoverySearch ? (
                   <button

@@ -3,9 +3,14 @@ import {
   DEFAULT_OGD_RESOURCE_ID,
   OgdConfigurationError,
   OgdFetchError,
+  SECONDARY_OGD_RESOURCE_ID,
+  buildOgdFilterParams,
   cleanOgdEndpointReference,
   fetchOgdMandiRecords,
+  formatIsoToOgdDate,
+  iterateIsoDateRange,
   normalizeOgdTimestamp,
+  parseCliDateToIso,
   readOgdApiKey,
   redactOgdSecrets,
 } from './ogdClient.js';
@@ -165,5 +170,249 @@ describe('ogdClient', () => {
     expect(caught).toBeInstanceOf(OgdFetchError);
     expect(/** @type {Error} */ (caught).message).not.toContain(secret);
     expect(/** @type {Error} */ (caught).message).toContain('[redacted]');
+  });
+
+  it('uses Title-Case filter keys on secondary resource and blocks arrival_date on primary', () => {
+    const primary = buildOgdFilterParams(DEFAULT_OGD_RESOURCE_ID, {
+      commodity: 'Potato',
+      state: 'Uttar Pradesh',
+    });
+    expect(primary.pairs).toEqual([
+      ['filters[state]', 'Uttar Pradesh'],
+      ['filters[commodity]', 'Potato'],
+    ]);
+    expect(() =>
+      buildOgdFilterParams(DEFAULT_OGD_RESOURCE_ID, {
+        commodity: 'Potato',
+        arrivalDate: '2025-06-12',
+      }),
+    ).toThrow(OgdConfigurationError);
+
+    const secondary = buildOgdFilterParams(SECONDARY_OGD_RESOURCE_ID, {
+      state: 'Uttar Pradesh',
+      district: 'Agra',
+      market: 'Agra',
+      commodity: 'Potato',
+      arrivalDate: '2025-06-12',
+    });
+    expect(secondary.pairs).toEqual([
+      ['filters[State]', 'Uttar Pradesh'],
+      ['filters[District]', 'Agra'],
+      ['filters[Market]', 'Agra'],
+      ['filters[Commodity]', 'Potato'],
+      ['filters[Arrival_Date]', '12/06/2025'],
+    ]);
+  });
+
+  it('iterates inclusive UTC date ranges across leap years and month/year boundaries', () => {
+    expect(parseCliDateToIso('12/06/2025')).toBe('2025-06-12');
+    expect(formatIsoToOgdDate('2025-06-12')).toBe('12/06/2025');
+    expect(iterateIsoDateRange('2024-02-28', '2024-03-01')).toEqual([
+      '2024-02-28',
+      '2024-02-29',
+      '2024-03-01',
+    ]);
+    expect(iterateIsoDateRange('2025-02-28', '2025-03-01')).toEqual(['2025-02-28', '2025-03-01']);
+    expect(iterateIsoDateRange('2025-12-30', '2026-01-02')).toEqual([
+      '2025-12-30',
+      '2025-12-31',
+      '2026-01-01',
+      '2026-01-02',
+    ]);
+    expect(() => iterateIsoDateRange('2025-02-29', '2025-03-01')).toThrow(OgdConfigurationError);
+    expect(() => iterateIsoDateRange('2025-06-13', '2025-06-12')).toThrow(OgdConfigurationError);
+  });
+
+  it('fails closed on truncation, overlapping duplicate pages, empty mid-stream pages, and malformed payloads', async () => {
+    const secret = 'ogd-truncation-secret';
+    const truncatedFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            total: 5,
+            records: [
+              { Commodity: 'Potato', Market: 'M1' },
+              { Commodity: 'Potato', Market: 'M2' },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    await expect(
+      fetchOgdMandiRecords({
+        env: { DATA_GOV_IN_API_KEY: secret },
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        limit: 2,
+        maxPages: 1,
+        pageDelayMs: 0,
+        fetchImpl: /** @type {any} */ (truncatedFetch),
+      }),
+    ).rejects.toMatchObject({ name: 'OgdFetchError', truncated: true });
+
+    const partialAllowed = await fetchOgdMandiRecords({
+      env: { DATA_GOV_IN_API_KEY: secret },
+      resourceId: SECONDARY_OGD_RESOURCE_ID,
+      limit: 2,
+      maxPages: 1,
+      pageDelayMs: 0,
+      failOnTruncation: false,
+      fetchImpl: /** @type {any} */ (truncatedFetch),
+    });
+    expect(partialAllowed.truncated).toBe(true);
+
+    const overlapFetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            total: 4,
+            records: [
+              {
+                State: 'UP',
+                District: 'Agra',
+                Market: 'Agra',
+                Commodity: 'Potato',
+                Arrival_Date: '12/06/2025',
+                Modal_Price: '1200',
+              },
+              {
+                State: 'UP',
+                District: 'Agra',
+                Market: 'Agra',
+                Commodity: 'Potato',
+                Arrival_Date: '12/06/2025',
+                Modal_Price: '1200',
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+    );
+    await expect(
+      fetchOgdMandiRecords({
+        env: { DATA_GOV_IN_API_KEY: secret },
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        limit: 2,
+        maxPages: 5,
+        pageDelayMs: 0,
+        fetchImpl: /** @type {any} */ (overlapFetch),
+      }),
+    ).rejects.toMatchObject({ name: 'OgdFetchError', overlappingPage: true });
+
+    const emptyMidFetch = vi.fn(async (url) => {
+      const offset = Number(new URL(String(url)).searchParams.get('offset'));
+      if (offset === 0) {
+        return new Response(
+          JSON.stringify({
+            total: 3,
+            records: [
+              { Commodity: 'Potato', Market: 'M1', Arrival_Date: '12/06/2025' },
+              { Commodity: 'Potato', Market: 'M2', Arrival_Date: '12/06/2025' },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ total: 3, records: [] }), { status: 200 });
+    });
+    await expect(
+      fetchOgdMandiRecords({
+        env: { DATA_GOV_IN_API_KEY: secret },
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        limit: 2,
+        maxPages: 5,
+        pageDelayMs: 0,
+        fetchImpl: /** @type {any} */ (emptyMidFetch),
+      }),
+    ).rejects.toThrow(/empty page at offset=2/i);
+
+    const badJsonFetch = vi.fn(async () => new Response('not-json', { status: 200 }));
+    await expect(
+      fetchOgdMandiRecords({
+        env: { DATA_GOV_IN_API_KEY: secret },
+        maxRetries: 0,
+        fetchImpl: /** @type {any} */ (badJsonFetch),
+      }),
+    ).rejects.toThrow(/JSON/i);
+  });
+
+  it('retries 5xx errors boundedly with delay and recovers cleanly', async () => {
+    const secret = 'ogd-5xx-secret';
+    let calls = 0;
+    const serverFlakyFetch = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return new Response('gateway error', { status: 503 });
+      return new Response(JSON.stringify({ total: 1, records: [{ Commodity: 'Potato' }] }), {
+        status: 200,
+      });
+    });
+    const res = await fetchOgdMandiRecords({
+      env: { DATA_GOV_IN_API_KEY: secret },
+      maxRetries: 1,
+      retryDelayMs: 1,
+      fetchImpl: /** @type {any} */ (serverFlakyFetch),
+    });
+    expect(serverFlakyFetch).toHaveBeenCalledTimes(2);
+    expect(res.records).toHaveLength(1);
+  });
+
+  it('records source duplicates gracefully when a smaller terminal tail page repeats earlier records', async () => {
+    const secret = 'ogd-tail-dup-secret';
+    const tailDupFetch = vi.fn(async (url) => {
+      const offset = Number(new URL(String(url)).searchParams.get('offset'));
+      if (offset === 0) {
+        return new Response(
+          JSON.stringify({
+            total: 3,
+            records: [
+              {
+                State: 'UP',
+                District: 'Agra',
+                Market: 'M1',
+                Commodity: 'Wheat',
+                Arrival_Date: '17/03/2026',
+                Modal_Price: '2400',
+              },
+              {
+                State: 'UP',
+                District: 'Agra',
+                Market: 'M2',
+                Commodity: 'Wheat',
+                Arrival_Date: '17/03/2026',
+                Modal_Price: '2450',
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          total: 3,
+          records: [
+            {
+              State: 'UP',
+              District: 'Agra',
+              Market: 'M1',
+              Commodity: 'Wheat',
+              Arrival_Date: '17/03/2026',
+              Modal_Price: '2400',
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const res = await fetchOgdMandiRecords({
+      env: { DATA_GOV_IN_API_KEY: secret },
+      resourceId: SECONDARY_OGD_RESOURCE_ID,
+      limit: 2,
+      maxPages: 5,
+      pageDelayMs: 0,
+      fetchImpl: /** @type {any} */ (tailDupFetch),
+    });
+    expect(res.truncated).toBe(false);
+    expect(res.pagesFetched).toBe(2);
+    expect(res.duplicateRecordsInFetch).toBe(1);
+    expect(res.records).toHaveLength(2);
   });
 });

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -185,12 +186,13 @@ def test_rejects_30_day_or_invalid_horizons_with_422_without_value_leak(
     assert "30" not in response.text
 
 
-def test_non_potato_commodity_returns_unavailable(client: TestClient) -> None:
+@pytest.mark.parametrize("commodity_name", ["Tomato", "Rice", "Sweet Potato"])
+def test_unsupported_commodity_returns_unavailable(client: TestClient, commodity_name: str) -> None:
     observations = _make_daily_series(num_days=420)
 
     response = client.post(
         "/v1/forecast/mandi-modal",
-        json=_base_payload(observations, commodity_name="Onion", market_name="Pune(Manjri)"),
+        json=_base_payload(observations, commodity_name=commodity_name, market_name="Pune(Manjri)"),
     )
 
     assert response.status_code == 200
@@ -199,6 +201,43 @@ def test_non_potato_commodity_returns_unavailable(client: TestClient) -> None:
     assert body["forecast"] is None
     assert "commodity_not_supported" in body["reason"]
     assert body["eligibility"]["supported_commodity"] is False
+
+
+@pytest.mark.parametrize("commodity_name", ["Potato", "Onion", "Wheat", " wheat "])
+def test_supported_commodities_are_forecast_under_the_same_eligibility_rules(
+    client: TestClient, commodity_name: str
+) -> None:
+    """Onion and Wheat follow exactly the Potato rules: no commodity-specific shortcut."""
+    observations = _make_daily_series(num_days=420)
+
+    response = client.post(
+        "/v1/forecast/mandi-modal",
+        json=_base_payload(observations, commodity_name=commodity_name),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "available"
+    assert body["eligibility"]["supported_commodity"] is True
+    assert body["eligibility"]["min_observed_days_required"] == 365
+    assert body["eligibility"]["min_coverage_ratio_required"] == 0.6
+    assert body["eligibility"]["max_gap_days_allowed"] == 31
+    assert body["forecast"]["is_live_forecast"] is False
+    assert [p["horizon_days"] for p in body["forecast"]["points"]] == [1, 3, 7]
+
+
+def test_onion_with_insufficient_history_is_still_unavailable(client: TestClient) -> None:
+    observations = _make_daily_series(num_days=200)
+
+    response = client.post(
+        "/v1/forecast/mandi-modal",
+        json=_base_payload(observations, commodity_name="Onion"),
+    )
+
+    body = response.json()
+    assert body["status"] == "unavailable"
+    assert body["eligibility"]["supported_commodity"] is True
+    assert "insufficient_history" in body["reason"]
 
 
 def test_missing_days_are_not_interpolated_and_excessive_gap_fails_eligibility(
@@ -341,3 +380,211 @@ def test_insufficient_history_returns_unavailable(client: TestClient) -> None:
     assert body["status"] == "unavailable"
     assert body["forecast"] is None
     assert "insufficient_history" in body["reason"]
+
+
+def test_isolated_recent_ogd_batch_preserves_historical_regime_eligibility(
+    client: TestClient,
+) -> None:
+    historical = [
+        {**row, "is_historical_snapshot": True}
+        for row in _make_daily_series(start_date=dt.date(2024, 1, 1), num_days=400)
+    ]
+    # Add isolated OGD batch > 1 year later (2026-12-22); gap exceeds 31 days.
+    historical.append(
+        {
+            "observed_date": "2026-12-22",
+            "modal_price": 1950.0,
+            "is_historical_snapshot": False,
+        }
+    )
+
+    response = client.post("/v1/forecast/mandi-modal", json=_base_payload(historical))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "available"
+    assert body["eligibility"]["eligible"] is True
+    assert body["eligibility"]["observed_days"] == 400
+    assert body["eligibility"]["max_gap_days"] == 1
+    assert body["eligibility"]["contiguous_regimes_count"] == 2
+    assert body["eligibility"]["active_regime"] == "historical"
+    assert body["forecast"]["regime"] == "historical"
+    assert body["forecast"]["cutoff_date"] == "2025-02-03"
+    assert body["forecast"]["dataset_last_observed_date"] == "2026-12-22"
+    assert body["forecast"]["separated_recent_observed_days"] == 1
+    assert any("Isolated recent OGD batch" in d for d in body["disclosures"])
+
+
+def test_independent_qualifying_recent_regime_becomes_active(client: TestClient) -> None:
+    historical = [
+        {**row, "is_historical_snapshot": True}
+        for row in _make_daily_series(start_date=dt.date(2023, 1, 1), num_days=380)
+    ]
+    recent = [
+        {**row, "is_historical_snapshot": False}
+        for row in _make_daily_series(start_date=dt.date(2025, 11, 1), num_days=370)
+    ]
+
+    response = client.post("/v1/forecast/mandi-modal", json=_base_payload(historical + recent))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "available"
+    assert body["eligibility"]["contiguous_regimes_count"] == 2
+    assert body["eligibility"]["active_regime"] == "recent"
+    assert body["forecast"]["regime"] == "recent"
+    assert body["forecast"]["regime_start_date"] == "2025-11-01"
+    assert body["forecast"]["cutoff_date"] == "2026-11-05"
+    assert body["forecast"]["separated_recent_observed_days"] is None
+
+
+def test_two_short_separated_regimes_still_fail_with_excessive_gap(client: TestClient) -> None:
+    part_a = _make_daily_series(start_date=dt.date(2024, 1, 1), num_days=190)
+    part_b = _make_daily_series(start_date=dt.date(2025, 6, 1), num_days=190)
+
+    response = client.post("/v1/forecast/mandi-modal", json=_base_payload(part_a + part_b))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "unavailable"
+    assert "excessive_gap" in body["reason"]
+
+
+def test_intraday_dispersion_flag_min_max_and_outlier_exclusion_before_spread(
+    client: TestClient,
+) -> None:
+    observations = _make_daily_series(num_days=400, base_price=1500.0)
+    day_high_disp = observations[-2]["observed_date"]
+    day_clean = observations[-1]["observed_date"]
+
+    # Day N-1: replace/augment with 2 valid lots having >20% modal spread ([1200, 1600] -> 33.33%)
+    # plus one causal 0.20x outlier (100) that must be screened BEFORE median & spread computation.
+    observations = [r for r in observations if r["observed_date"] not in {day_high_disp, day_clean}]
+    observations.extend(
+        [
+            {
+                "observed_date": day_high_disp,
+                "modal_price": 1200.0,
+                "min_price": 1100.0,
+                "max_price": 1300.0,
+            },
+            {
+                "observed_date": day_high_disp,
+                "modal_price": 1600.0,
+                "min_price": 1500.0,
+                "max_price": 1750.0,
+            },
+            {
+                "observed_date": day_high_disp,
+                "modal_price": 100.0,
+                "min_price": 100.0,
+                "max_price": 1400.0,
+            },
+            # Final day N: <=20% spread ([1500, 1650] -> 10.0%) -> high_intraday_dispersion=False
+            {
+                "observed_date": day_clean,
+                "modal_price": 1500.0,
+                "min_price": 1450.0,
+                "max_price": 1550.0,
+            },
+            {
+                "observed_date": day_clean,
+                "modal_price": 1650.0,
+                "min_price": 1580.0,
+                "max_price": 1700.0,
+            },
+        ]
+    )
+
+    response = client.post("/v1/forecast/mandi-modal", json=_base_payload(observations))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "available"
+    assert body["eligibility"]["min_observed_days_required"] == 365
+    assert body["eligibility"]["min_coverage_ratio_required"] == 0.60
+    assert body["eligibility"]["max_gap_days_allowed"] == 31
+
+    pt_high = body["actuals"]["series"][-2]
+    pt_low = body["actuals"]["series"][-1]
+    assert pt_high == {
+        "observed_date": day_high_disp,
+        "modal_price": 1400.0,
+        "raw_row_count": 2,
+        "min_price": 1100.0,
+        "max_price": 1750.0,
+        "spread_pct": 33.33,
+        "high_intraday_dispersion": True,
+    }
+    assert pt_low == {
+        "observed_date": day_clean,
+        "modal_price": 1575.0,
+        "raw_row_count": 2,
+        "min_price": 1450.0,
+        "max_price": 1700.0,
+        "spread_pct": 10.0,
+        "high_intraday_dispersion": False,
+    }
+
+
+def test_decimal_half_up_rounding_and_screening_boundaries(client: TestClient) -> None:
+    from decimal import Decimal
+
+    from app.data_prep.mandi_series import _causal_unit_anomaly
+
+    # Direct causal screening boundaries (no prior history vs exact unrounded Decimal reference).
+    assert _causal_unit_anomaly(Decimal("99.99"), []) is True
+    assert _causal_unit_anomaly(Decimal("99.999"), []) is True
+    assert _causal_unit_anomaly(Decimal("100.00"), []) is False
+    assert _causal_unit_anomaly(Decimal("15000.00"), []) is False
+    assert _causal_unit_anomaly(Decimal("15000.001"), []) is True
+    # Trailing unrounded Decimal median: 7 days of 600.655 -> 0.20x = 120.131
+    # (120.13 < 120.131 is screened).
+    prior_dec = [Decimal("600.655")] * 7
+    assert _causal_unit_anomaly(Decimal("120.13"), prior_dec) is True
+    assert _causal_unit_anomaly(Decimal("120.131"), prior_dec) is False
+    assert _causal_unit_anomaly(Decimal("3003.275"), prior_dec) is False
+    assert _causal_unit_anomaly(Decimal("3003.28"), prior_dec) is True
+
+    # End-to-end daily median rounding parity fixtures
+    # (PostgreSQL numeric / JS BigInt / Python Decimal, all ROUND_HALF_UP).
+    observations = _make_daily_series(num_days=40, base_price=580.0)
+    fixtures = [
+        ("2025-05-01", [600.65, 600.66], 600.66),  # 600.655 even midpoint (Barabanki 2026-11-21)
+        ("2025-05-02", [583.28, 583.29], 583.29),  # 583.285 even midpoint (Barabanki 2026-11-26)
+        ("2025-05-03", [600.00, 600.655, 610.00], 600.66),  # odd count fractional .xx5
+        ("2025-05-04", [580.00, 583.285, 590.00], 583.29),  # odd count fractional .xx5
+        ("2025-05-05", [502.18, 502.18], 502.18),  # ordinary non-half-cent value
+        ("2025-05-06", [504.78], 504.78),  # single ordinary fractional value
+        ("2025-05-07", [100.00, 100.01], 100.01),  # 100.005 midpoint (below 0.20x of 580: screened)
+    ]
+    # The first 6 fixtures stay inside [0.20x, 5.0x] of the ~580 base.
+    test_rows = [
+        {"observed_date": d, "modal_price": p} for d, prices, _ in fixtures[:6] for p in prices
+    ]
+    resp = client.post("/v1/forecast/mandi-modal", json=_base_payload(observations + test_rows))
+    assert resp.status_code == 200
+    by_date = {pt["observed_date"]: pt["modal_price"] for pt in resp.json()["actuals"]["series"]}
+    for d, _, expected in fixtures[:6]:
+        assert by_date[d] == expected
+
+    # Separate low-price series near the INR 100 plausible floor (avoiding 0.20x screening vs 580).
+    low_rows = [
+        {"observed_date": "2025-06-01", "modal_price": 100.00},
+        {"observed_date": "2025-06-01", "modal_price": 100.01},
+        {"observed_date": "2025-06-01", "modal_price": 99.99},  # excluded (< 100)
+        {"observed_date": "2025-06-02", "modal_price": 100.07},
+        {"observed_date": "2025-06-02", "modal_price": 100.08},
+        {"observed_date": "2025-06-03", "modal_price": 100.10},
+        {"observed_date": "2025-06-03", "modal_price": 100.11},
+        {"observed_date": "2025-06-04", "modal_price": 100.004},
+        {"observed_date": "2025-06-05", "modal_price": 15000.00},
+        {"observed_date": "2025-06-05", "modal_price": 15000.01},  # excluded (> 15000)
+    ]
+    low_resp = client.post("/v1/forecast/mandi-modal", json=_base_payload(low_rows))
+    assert low_resp.status_code == 200
+    low_by_date = {
+        pt["observed_date"]: pt["modal_price"] for pt in low_resp.json()["actuals"]["series"]
+    }
+    assert low_by_date["2025-06-01"] == 100.01
+    assert low_by_date["2025-06-02"] == 100.08
+    assert low_by_date["2025-06-03"] == 100.11
+    assert low_by_date["2025-06-04"] == 100.0
+    assert low_by_date["2025-06-05"] == 15000.0
+    assert low_resp.json()["eligibility"]["screened_unit_anomaly_rows"] == 2

@@ -235,7 +235,7 @@ export function createMarketRouter(pool, options = {}) {
         },
         freshness,
         aggregation_note:
-          'Aggregates over observed mandi_daily rows only (unweighted arithmetic mean across matching rows per day and across the window). Missing days are omitted, never interpolated, and state/national series are never mixed.',
+          'Summary includes causal anomaly-screened daily median representative_modal_price (INR 100-15,000/qtl, trailing 0.20x-5.0x check, PERCENTILE_CONT(0.5)) across mandi_observations and valid observation_conflicts, plus legacy avg_modal_price. Missing days are omitted, never interpolated, and state/national series are never mixed.',
       }),
     });
   });
@@ -263,7 +263,7 @@ export function createMarketRouter(pool, options = {}) {
         ordering:
           'mandi name, then id. This is alphabetical, not a ranking by price, date or anything else.',
         tie_break:
-          'When a mandi has several rows on its latest date (varieties, grades) one is returned, chosen price-neutrally by variety label, then grade, then id; observations_on_latest_date gives the number of rows that date has.',
+          'When a mandi has several rows on its latest date (varieties, grades) the row id uses variety label, then grade, then id, while representative_price provides the causal anomaly-screened daily median (PERCENTILE_CONT(0.5)), quote_count, min/max, and >20% dispersion flag across mandi_observations and valid observation_conflicts.',
         date_semantics:
           'observed_date (= latest_observation_date) is the date in the source file. requested_at is when this request was served. They are unrelated.',
         requested_at: new Date().toISOString(),

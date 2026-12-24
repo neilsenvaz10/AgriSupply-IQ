@@ -461,6 +461,20 @@ export function WindowControls({
   );
 }
 
+/** Plain-language reason a daily median is not available (never invents a price). */
+function describeRepUnavailable(rep) {
+  switch (rep.unavailable_reason) {
+    case 'screened_as_outlier':
+      return 'every quote failed the plausibility screening';
+    case 'mixed_units':
+      return 'quotes use different price units';
+    case 'unsupported_unit':
+      return 'the price unit is not INR per quintal';
+    default:
+      return 'no valid quote';
+  }
+}
+
 /**
  * One mandi's latest available historical observation of a commodity. The wording is deliberately
  * neutral: when it was last reported, how many calendar days that is before a stated reference
@@ -470,7 +484,14 @@ export function WindowControls({
  * @param {{ row: any, referenceDate: string | null }} props
  */
 export function LatestObservationCard({ row, referenceDate }) {
-  const price = describePrice(row);
+  // The API's representative price (causal, anomaly-screened daily median over every quote of that
+  // market and day) is THE price shown whenever it exists. The single raw row is only a fallback
+  // for an API that does not send it, or when the day has no valid quote.
+  const rep = row.representative_price ?? null;
+  const useRep = rep !== null && rep.modal_price !== null && rep.modal_price !== undefined;
+  const price = describePrice(useRep ? { ...row, modal_price: rep.modal_price } : row);
+  const lowPrice = useRep && typeof rep.min_price === 'number' ? rep.min_price : row.min_price;
+  const highPrice = useRep && typeof rep.max_price === 'number' ? rep.max_price : row.max_price;
   const freshness = describeFreshness(row.latest_observation_date, referenceDate);
   return (
     <article className="flex flex-col gap-2 rounded-2xl bg-surface-container-lowest p-space-sm shadow-sm">
@@ -481,14 +502,16 @@ export function LatestObservationCard({ row, referenceDate }) {
           </h3>
           <p className="font-label-xs text-label-xs text-on-surface-variant">
             {row.commodity.name}
-            {row.variety?.label ? ` · ${row.variety.label}` : ''}
-            {row.grade ? ` · grade ${row.grade}` : ''}
+            {useRep && rep.quote_count > 1
+              ? ' · all varieties and grades'
+              : `${row.variety?.label ? ` · ${row.variety.label}` : ''}${row.grade ? ` · grade ${row.grade}` : ''}`}
           </p>
         </div>
         <div className="shrink-0 text-right">
           <p className="font-metric-md text-metric-md font-bold text-on-surface">{price.amount}</p>
           <p className="font-label-xs text-label-xs text-on-surface-variant">
-            latest available modal price {price.unit}
+            {useRep ? 'latest daily median modal price' : 'latest available modal price'}{' '}
+            {price.unit}
             {price.assumed ? ' (unit assumed)' : ''}
           </p>
         </div>
@@ -498,11 +521,26 @@ export function LatestObservationCard({ row, referenceDate }) {
         {freshness.relative ? ` · ${freshness.relative}` : ''} · Historical observation
       </p>
       <p className="font-label-xs text-label-xs text-on-surface-variant">
-        Min {formatRupees(row.min_price)} · Max {formatRupees(row.max_price)} on that date
-        {row.observations_on_latest_date > 1
-          ? ` · ${formatCount(row.observations_on_latest_date)} rows exist for this mandi on that date; one is shown (chosen by variety label, then grade, not by price)`
-          : ''}
+        Min {formatRupees(lowPrice)} · Max {formatRupees(highPrice)} on that date
+        {useRep
+          ? ` · median of ${formatCount(rep.quote_count)} ${rep.quote_count === 1 ? 'quote' : 'quotes'} for this mandi on that date`
+          : row.observations_on_latest_date > 1
+            ? ` · ${formatCount(row.observations_on_latest_date)} rows exist for this mandi on that date; one is shown (chosen by variety label, then grade, not by price)`
+            : ''}
       </p>
+      {useRep && rep.high_intraday_dispersion ? (
+        <div>
+          <Chip icon="warning" tone="caution">
+            Quotes differ by more than 20% (up to {rep.spread_pct}%): different varieties or grades
+          </Chip>
+        </div>
+      ) : null}
+      {rep !== null && !useRep ? (
+        <p className="font-label-xs text-label-xs text-on-surface-variant">
+          A daily median could not be computed for this day ({describeRepUnavailable(rep)}); the row
+          shown is a single recorded quote.
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-1.5 font-label-xs text-label-xs text-on-surface-variant">
         <VerificationChip status={row.market.verification_status} />
         <StateMappingNote state={row.state} sourceLabel={row.source_labels.state} />

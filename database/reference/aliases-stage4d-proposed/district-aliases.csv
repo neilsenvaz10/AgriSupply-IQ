@@ -1,0 +1,38 @@
+source_code,source_label,context,decision,target_code,note
+*,Bulandshahar,Uttar Pradesh,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:bulandshahar (target LGD 134 BULANDSHAHR)
+*,Raebarelli,Uttar Pradesh,resolved,175,"Stage 2D high-confidence district spelling variant (Raebarelli -> RAE BARELI, LGD 175); 0 src-district conflicts"
+*,Badaun,Uttar Pradesh,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:badaun (target LGD 133 BUDAUN)
+*,Bhatinda,Punjab,resolved,28,"Stage 2D high-confidence district spelling variant (Bhatinda -> BATHINDA, LGD 28); 0 src-district conflicts"
+*,Hissar,Haryana,resolved,63,"Stage 2D high-confidence district spelling variant (Hissar -> HISAR, LGD 63); 0 src-district conflicts"
+*,Palakad,Kerala,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:palakad (target LGD 563 PALAKKAD)
+*,Palakad,Keralam,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:palakad (target LGD 563 PALAKKAD)
+*,Farukhabad,Uttar Pradesh,resolved,141,"Stage 2D high-confidence district spelling variant (Farukhabad -> FARRUKHABAD, LGD 141); 0 src-district conflicts"
+*,Pillibhit,Uttar Pradesh,resolved,173,"Stage 2D high-confidence district spelling variant (Pillibhit -> PILIBHIT, LGD 173); 0 src-district conflicts"
+*,Yamuna Nagar,Haryana,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:yamuna nagar (target LGD 76 YAMUNANAGAR)
+*,Mohali,Punjab,resolved,608,"Stage 2D high-confidence district rename variant (Mohali -> S.A.S Nagar, LGD 608); 0 src-district conflicts"
+*,Lakhimpur,Uttar Pradesh,resolved,159,"Stage 2D high-confidence district synonym variant (Lakhimpur -> KHERI, LGD 159); 0 src-district conflicts"
+*,Khiri (Lakhimpur),Uttar Pradesh,resolved,159,"Stage 2D high-confidence district synonym variant (Khiri (Lakhimpur) -> KHERI, LGD 159); 0 src-district conflicts"
+*,East Champaran/ Motihari,Bihar,resolved,213,"Stage 2D high-confidence district synonym variant (East Champaran/ Motihari -> PURBI CHAMPARAN, LGD 213); 0 src-district conflicts"
+*,Banaskanth,Gujarat,resolved,441,"Stage 2D high-confidence district spelling variant (Banaskanth -> BANAS KANTHA, LGD 441); 0 src-district conflicts"
+*,Sabarkantha,Gujarat,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:sabarkantha (target LGD 458 SABAR KANTHA)
+*,Dahod,Gujarat,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:dahod (target LGD 445 DOHAD)
+*,Panchmahals,Gujarat,resolved,454,"Stage 2D high-confidence district spacing variant (Panchmahals -> PANCH MAHALS, LGD 454); 0 src-district conflicts"
+*,Thiruvannamalai,Tamil Nadu,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:thiruvannamalai (target LGD 593 TIRUVANNAMALAI)
+*,Thiruchirappalli,Tamil Nadu,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:thiruchirappalli (target LGD 591 TIRUCHIRAPPALLI)
+*,Gurgaon,Haryana,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:gurgaon (target LGD 62 GURUGRAM)
+*,Jhajar,Haryana,resolved,64,"Stage 2D high-confidence district spelling variant (Jhajar -> JHAJJAR, LGD 64); 0 src-district conflicts"
+*,Gautam Budh Nagar,Uttar Pradesh,resolved,144,"Stage 2D high-confidence district spelling variant (Gautam Budh Nagar -> GAUTAM BUDDHA NAGAR, LGD 144); 0 src-district conflicts"
+*,Chitrakut,Uttar Pradesh,resolved,136,"Stage 2D high-confidence district spelling variant (Chitrakut -> CHITRAKOOT, LGD 136); 0 src-district conflicts"
+*,Jalaun (Orai),Uttar Pradesh,resolved,151,"Stage 2D high-confidence district hq_suffix variant (Jalaun (Orai) -> JALAUN, LGD 151); 0 src-district conflicts"
+*,Ferozpur,Punjab,resolved,31,"Stage 2D high-confidence district spelling variant (Ferozpur -> FEROZEPUR, LGD 31); 0 src-district conflicts"
+*,Muktsar,Punjab,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:muktsar (target LGD 39 SRI MUKTSAR SAHIB)
+*,Nawanshahr,Punjab,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:nawanshahr (target LGD 40 Shahid Bhagat Singh Nagar)
+*,Ropar,Punjab,resolved,42,"Stage 2D high-confidence district rename variant (Ropar -> RUPNAGAR, LGD 42); 0 src-district conflicts"
+*,Umariya,Madhya Pradesh,resolved,436,"Stage 2D high-confidence district spelling variant (Umariya -> UMARIA, LGD 436); 0 src-district conflicts"
+*,Badwani,Madhya Pradesh,resolved,393,"Stage 2D high-confidence district spelling variant (Badwani -> BARWANI, LGD 393); 0 src-district conflicts"
+*,Hoshangabad,Madhya Pradesh,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:hoshangabad (target LGD 409 NARMADAPURAM)
+*,Sholapur,Maharashtra,unresolved,,Stage 4D hold (district_src_deferred_14): Deferred pending markets.district_id backfill: existing DB markets use src-district:sholapur (target LGD 496 SOLAPUR)
+*,Ahilyanagar,Maharashtra,unresolved,,"Stage 4D hold (district_mh_rename_3): Stage 2D official district rename candidate (Ahilyanagar -> AHMEDNAGAR, LGD 466); 22 canonical markets linked, 0 src-district conflicts"
+*,Chattrapati Sambhajinagar,Maharashtra,unresolved,,"Stage 4D hold (district_mh_rename_3): Stage 2D official district rename candidate (Chattrapati Sambhajinagar -> AURANGABAD, LGD 469); 2 canonical markets linked, 0 src-district conflicts"
+*,Chhatrapati Sambhajinagar,Maharashtra,unresolved,,"Stage 4D hold (district_mh_rename_3): Stage 2D official district rename candidate (Chhatrapati Sambhajinagar -> AURANGABAD, LGD 469); 2 canonical markets linked, 0 src-district conflicts"
+*,Kanpur,Uttar Pradesh,unresolved,,Stage 4D hold (district_kanpur_split_1): Explicit Stage 2D exclusion: ambiguous between Kanpur Nagar and Kanpur Dehat districts

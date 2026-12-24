@@ -1035,6 +1035,14 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
       avg_modal_price: null,
       min_price: null,
       max_price: null,
+      representative_modal_price: null,
+      representative_min_price: null,
+      representative_max_price: null,
+      quote_count: 0,
+      screened_outlier_count: 0,
+      high_dispersion_days: 0,
+      max_intraday_spread_pct: null,
+      high_intraday_dispersion: false,
       first_observed_date: null,
       last_observed_date: null,
       price_currency: null,
@@ -1096,6 +1104,147 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
       expect(r.status).toBe(405);
     }
     expect(client.query).not.toHaveBeenCalledWith(expect.stringMatching(/INSERT|UPDATE|DELETE/));
+  });
+
+  it('computes representative_modal_price and >20% dispersion flag from unified SQL candidates', async () => {
+    const { pool } = fakePool({
+      onQuery: (text) => {
+        if (text.includes('SELECT DISTINCT o.price_currency, o.price_unit, o.unit_basis')) {
+          return {
+            rows: [
+              {
+                price_currency: 'INR',
+                price_unit: 'quintal',
+                unit_basis: 'assumed_from_documentation',
+              },
+            ],
+          };
+        }
+        if (text.includes('WITH rep_candidates AS')) {
+          return {
+            rows: [
+              {
+                market_id: ID(4),
+                observed_date: '2024-01-05',
+                price_currency: 'INR',
+                price_unit: 'quintal',
+                unit_basis: 'assumed_from_documentation',
+                modals: [1240, 2240],
+                mins: [1180, 2180],
+                maxs: [1300, 2300],
+                sql_daily_median: 1740,
+              },
+            ],
+          };
+        }
+        if (text.includes('GROUP BY o.observed_date')) {
+          return {
+            rows: [
+              {
+                observed_date: '2024-01-05',
+                avg_modal_price: '2240.00',
+                min_price: '2180.0000',
+                max_price: '2300.0000',
+                observation_count: 1,
+                market_count: 1,
+              },
+            ],
+          };
+        }
+        if (text.includes('count(*)::int AS observation_count')) {
+          return {
+            rows: [
+              {
+                observation_count: 1,
+                market_count: 1,
+                avg_modal_price: '2240.00',
+                min_price: '2180.0000',
+                max_price: '2300.0000',
+                first_observed_date: '2024-01-05',
+                last_observed_date: '2024-01-05',
+              },
+            ],
+          };
+        }
+        if (text.includes('SELECT DISTINCT src.code, src.name')) {
+          return { rows: [{ code: 'synthetic_mandi', name: 'Synthetic Mandi File' }] };
+        }
+        return undefined;
+      },
+    });
+    const res = await request(appWith(pool)).get(summaryUrl);
+    expect(res.status).toBe(200);
+    expect(
+      validate(
+        document.paths['/api/v1/mandi-prices/summary'].get.responses['200'].content[
+          'application/json'
+        ].schema,
+        res.body,
+      ),
+    ).toEqual([]);
+    expect(res.body.data.summary).toMatchObject({
+      representative_modal_price: 1740,
+      representative_min_price: 1180,
+      representative_max_price: 2300,
+      quote_count: 2,
+      high_dispersion_days: 1,
+      max_intraday_spread_pct: 80.65,
+      high_intraday_dispersion: true,
+    });
+    expect(res.body.data.series[0]).toMatchObject({
+      observed_date: '2024-01-05',
+      representative_modal_price: 1740,
+      quote_count: 2,
+      spread_pct: 80.65,
+      high_intraday_dispersion: true,
+    });
+  });
+
+  it('attaches representative_price using PERCENTILE_CONT(0.5) candidates on /mandi-prices/latest', async () => {
+    const { pool } = fakePool({
+      onQuery: (text) => {
+        if (text.includes('rep_latest_quotes AS')) {
+          return {
+            rows: [
+              {
+                market_id: ID(160),
+                observed_date: '2024-03-10',
+                price_currency: 'INR',
+                price_unit: 'quintal',
+                unit_basis: 'assumed_from_documentation',
+                modals: [1200, 1600],
+                mins: [1100, 1500],
+                maxs: [1300, 1750],
+                sql_daily_median: 1400,
+              },
+            ],
+          };
+        }
+        return undefined;
+      },
+    });
+    const res = await request(appWith(pool)).get(`/api/v1/mandi-prices/latest?commodity_id=${C}`);
+    expect(res.status).toBe(200);
+    expect(
+      validate(
+        document.paths['/api/v1/mandi-prices/latest'].get.responses['200'].content[
+          'application/json'
+        ].schema,
+        res.body,
+      ),
+    ).toEqual([]);
+    expect(res.body.data[0].representative_price).toEqual({
+      modal_price: 1400,
+      min_price: 1100,
+      max_price: 1750,
+      quote_count: 2,
+      total_raw_quotes: 2,
+      screened_outlier_count: 0,
+      spread_pct: 33.33,
+      high_intraday_dispersion: true,
+      method: 'causal_screened_daily_median',
+      unavailable_reason: null,
+    });
   });
 });
 

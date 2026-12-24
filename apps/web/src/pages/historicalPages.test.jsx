@@ -1249,4 +1249,51 @@ describe('Saved farmer preferences and cascading filters on Dashboard (Milestone
     expect(selectLabelled('Mandi')).toHaveValue('');
     expect(screen.queryByText(/saved farmer preferences/i)).not.toBeInTheDocument();
   });
+
+  it('displays unified representative daily median, quote counts, and >20% dispersion disclosure across Dashboard KPI and comparison', async () => {
+    const fetchImpl = mockFetch(
+      healthyHandlers({
+        '/api/v1/mandi-prices/summary': () => ({
+          body: summaryBody({
+            summary: {
+              observation_count: 3,
+              market_count: 1,
+              avg_modal_price: 2500,
+              representative_modal_price: 1740,
+              representative_min_price: 1180,
+              representative_max_price: 2300,
+              quote_count: 2,
+              screened_outlier_count: 1,
+              high_dispersion_days: 1,
+              max_intraday_spread_pct: 80.65,
+              high_intraday_dispersion: true,
+            },
+            series: [
+              {
+                observed_date: '2024-03-18',
+                avg_modal_price: 2500,
+                representative_modal_price: 1740,
+                min_price: 1180,
+                max_price: 2300,
+                observation_count: 3,
+                market_count: 1,
+                quote_count: 2,
+                screened_outlier_count: 1,
+                spread_pct: 80.65,
+                high_intraday_dispersion: true,
+              },
+            ],
+          }),
+        }),
+      }),
+    );
+
+    renderApp('/dashboard', { fetchImpl });
+    await screen.findByText(/Representative modal price \(median\)/i);
+    expect(screen.getAllByText('₹1,740').length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText(/Multiple lots \(>20% spread\) on 1 day\(s\) · up to 80\.65%/i),
+    ).toBeVisible();
+    expect(screen.getByText(/Excluded 1 anomalous quote\(s\) causally/i)).toBeVisible();
+  });
 });

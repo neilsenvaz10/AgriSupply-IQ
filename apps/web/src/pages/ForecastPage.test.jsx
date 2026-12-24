@@ -19,11 +19,15 @@ import {
  */
 
 const POTATO_ID = id(501);
-const ONION_ID = id(502);
+const ONION_ID = id(503);
+const TOMATO_ID = id(502); // a crop with mandi data that is NOT forecastable (unsupported)
 
 const FORECAST_COMMODITIES = [
-  commodity(502, 'Onion', 'Vegetables', {
+  commodity(502, 'Tomato', 'Vegetables', {
     mandi: { observations: 297894, first_date: '2023-06-06', last_date: '2025-06-11' },
+  }),
+  commodity(503, 'Onion', 'Vegetables', {
+    mandi: { observations: 297894, first_date: '2023-06-06', last_date: '2026-12-22' },
   }),
   commodity(501, 'Potato', 'Vegetables', {
     mandi: { observations: 326924, first_date: '2023-06-06', last_date: '2025-06-11' },
@@ -182,8 +186,8 @@ function makeUnavailableForecast() {
     data: {
       status: 'unavailable',
       reason:
-        'commodity_not_supported: Milestone 12.1 currently enables eligible Potato mandis only.; excessive_gap: maximum gap is 62 days (> 31 days allowed).',
-      commodity: { id: ONION_ID, name: 'Onion' },
+        'commodity_not_supported: forecasts currently cover eligible Potato, Onion and Wheat mandis only.; excessive_gap: maximum gap is 62 days (> 31 days allowed).',
+      commodity: { id: TOMATO_ID, name: 'Tomato' },
       market: {
         id: MARKETS[1].id,
         name: MARKETS[1].name,
@@ -213,7 +217,7 @@ function makeUnavailableForecast() {
         excluded_non_positive_rows: 0,
         screened_unit_anomaly_rows: 0,
         reasons: [
-          'commodity_not_supported: Milestone 12.1 currently enables eligible Potato mandis only.',
+          'commodity_not_supported: forecasts currently cover eligible Potato, Onion and Wheat mandis only.',
         ],
       },
       actuals: {
@@ -234,7 +238,7 @@ function makeUnavailableForecast() {
       granularity: 'mandi_daily',
       endpoint: 'mandi_modal_forecast',
       filters: {
-        commodity_id: ONION_ID,
+        commodity_id: TOMATO_ID,
         market_id: MARKETS[1].id,
         horizons: [1, 3, 7],
         as_of_date: null,
@@ -378,16 +382,16 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     renderApp('/forecast', { fetchImpl });
 
     await screen.findByText(/No mandi selected yet/i);
-    fireEvent.change(screen.getByLabelText('Commodity'), { target: { value: ONION_ID } });
+    fireEvent.change(screen.getByLabelText('Commodity'), { target: { value: TOMATO_ID } });
     fireEvent.change(screen.getByLabelText('Market'), { target: { value: MARKETS[1].id } });
 
     expect(
       await screen.findByRole('heading', {
-        name: /Forecast unavailable for Onion · Synthetic Mandi B/i,
+        name: /Forecast unavailable for Tomato · Synthetic Mandi B/i,
       }),
     ).toBeVisible();
     const text = screen.getByRole('main').textContent ?? '';
-    expect(text).toContain('Only Potato currently has enough continuous daily history');
+    expect(text).toContain('Forecasts currently cover Potato, Onion and Wheat only');
     expect(text).toContain('commodity_not_supported');
     expect(text).toContain('Longest gap: 62d');
     // Actuals chart renders without any dashed forecast trajectory or polygon band.
@@ -459,7 +463,7 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     expect(await screen.findByText(/No mandi selected yet/i)).toBeVisible();
   });
 
-  it('distinguishes continuous archive end (11 Jun 2025) from isolated OGD daily batch (22 Dec 2026) and labels past target dates explicitly', async () => {
+  it('shows the archive end (11 Jun 2025) and the OGD updates date (22 Dec 2026) and labels past target dates explicitly', async () => {
     const fetchImpl = mockFetch(
       baseHandlers({
         '/api/v1/coverage': () => ({
@@ -499,7 +503,8 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     ).toBeVisible();
     const main = screen.getByRole('main').textContent ?? '';
     expect(main).toContain('Archive ends 11 Jun 2025');
-    expect(main).toContain('Isolated OGD batch: 22 Dec 2026');
+    expect(main).toContain('OGD daily updates through 22 Dec 2026');
+    expect(main).not.toContain('Isolated OGD batch');
     expect(main).toContain('Historical-cutoff estimate (+7d · 18 Jun 2025)');
     expect(main).toContain(
       'Past target date from historical cutoff — not a future or live prediction',
@@ -600,5 +605,180 @@ describe('ForecastPage (connected historical-cutoff forecasting)', () => {
     await waitFor(() => expect(screen.getByLabelText('State (optional filter)')).toHaveValue(''));
     expect(screen.getByLabelText('Market')).toHaveValue('');
     expect(await screen.findByText(/No mandi selected yet/i)).toBeVisible();
+  });
+
+  it('displays active forecast regime and discloses separated recent updates clearly', async () => {
+    const separatedForecast = makeAvailableForecast();
+    separatedForecast.data.forecast.regime = 'historical';
+    separatedForecast.data.forecast.dataset_last_observed_date = '2026-12-22';
+    separatedForecast.data.forecast.separated_recent_observed_days = 1;
+
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/mandi': () => ({ body: separatedForecast }),
+      }),
+    );
+
+    renderApp('/forecast', { fetchImpl });
+    await screen.findByText(/No mandi selected yet/i);
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: MARKETS[0].id } });
+    expect(
+      await screen.findByRole('heading', { name: /Estimated 7-day modal price/i }),
+    ).toBeVisible();
+    expect(screen.getByRole('main').textContent).toContain(
+      'Isolated recent updates (1d through 22 Dec 2026) held separately',
+    );
+  });
+
+  it('shows multi-quote count and >20% intraday dispersion badge on the latest observed actual', async () => {
+    const dispersed = makeAvailableForecast();
+    dispersed.data.actuals.series = [
+      {
+        observed_date: '2025-06-11',
+        modal_price: 1740,
+        raw_row_count: 2,
+        min_price: 1180,
+        max_price: 2300,
+        spread_pct: 80.65,
+        high_intraday_dispersion: true,
+      },
+    ];
+
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/mandi': () => ({ body: dispersed }),
+      }),
+    );
+
+    renderApp('/forecast', { fetchImpl });
+    await screen.findByText(/No mandi selected yet/i);
+    fireEvent.change(screen.getByLabelText('Market'), { target: { value: MARKETS[0].id } });
+    expect(await screen.findByText(/Historical daily median \(2 quotes\)/i)).toBeVisible();
+    expect(screen.getByText(/Multiple lots \(>20% spread: ₹1,180–₹2,300\)/i)).toBeVisible();
+  });
+
+  it("defaults to the farmer's first saved forecastable crop and labels which crops can be forecast", async () => {
+    const { service } = createFakeAuth({ user: SIGNED_IN });
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/me': () => ({
+          body: {
+            data: {
+              state: null,
+              district: null,
+              market: null,
+              commodities: [
+                { id: TOMATO_ID, name: 'Tomato' },
+                { id: ONION_ID, name: 'Onion' },
+              ],
+              updated_at: '2026-12-23T10:00:00.000Z',
+            },
+            meta: { notice: 'Your saved preferences.' },
+          },
+        }),
+      }),
+    );
+
+    renderApp('/forecast', { fetchImpl, auth: service });
+    await waitFor(() => expect(screen.getByLabelText('Commodity')).toHaveValue(ONION_ID));
+    const optionLabels = Array.from(
+      screen.getByLabelText('Commodity').querySelectorAll('option'),
+    ).map((o) => o.textContent);
+    expect(optionLabels).toContain('Onion (forecast-ready markets available)');
+    expect(optionLabels).toContain('Potato (forecast-ready markets available)');
+    expect(optionLabels).toContain('Tomato (forecast not available yet)');
+    expect(screen.getByText(/Potato, Onion & Wheat · 1, 3 & 7 days/i)).toBeVisible();
+    // A forecastable saved crop means no "cannot be forecast yet" hint is shown.
+    expect(screen.queryByText(/cannot be forecast yet/i)).toBeNull();
+  });
+
+  it('tells a farmer whose only saved crop cannot be forecast, and keeps Potato as the default', async () => {
+    const { service } = createFakeAuth({ user: SIGNED_IN });
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/me': () => ({
+          body: {
+            data: {
+              state: null,
+              district: null,
+              market: null,
+              commodities: [{ id: TOMATO_ID, name: 'Tomato' }],
+              updated_at: '2026-12-23T10:00:00.000Z',
+            },
+            meta: { notice: 'Your saved preferences.' },
+          },
+        }),
+      }),
+    );
+
+    renderApp('/forecast', { fetchImpl, auth: service });
+    expect(
+      await screen.findByText(/Your saved crop \(Tomato\) cannot be forecast yet/i),
+    ).toBeVisible();
+    expect(screen.getByLabelText('Commodity')).toHaveValue(POTATO_ID);
+  });
+
+  it('lists forecast-ready mandis for the SELECTED crop and keeps that crop when a mandi is chosen', async () => {
+    const directoryRequests = [];
+    const fetchImpl = mockFetch(
+      baseHandlers({
+        '/api/v1/forecasts/eligible-markets': (url) => {
+          const cropId = url.searchParams.get('commodity_id');
+          directoryRequests.push(cropId);
+          const crop =
+            cropId === ONION_ID
+              ? { id: ONION_ID, name: 'Onion' }
+              : { id: POTATO_ID, name: 'Potato' };
+          return {
+            body: listBody(
+              [
+                {
+                  commodity: crop,
+                  market: {
+                    id: MARKETS[0].id,
+                    name: MARKETS[0].name,
+                    state: { id: STATES[0].id, name: STATES[0].name },
+                    district: { id: id(31), name: 'SYNTHETIC DISTRICT' },
+                    verification_status: 'unverified',
+                    district_status: 'resolved',
+                  },
+                  eligibility: {
+                    observed_days: 735,
+                    coverage_ratio: 0.9973,
+                    max_gap_days: 2,
+                    first_observed_date: '2023-06-06',
+                    last_observed_date: '2025-06-11',
+                    cutoff_date: '2025-06-11',
+                  },
+                  selected_model: 'persistence',
+                },
+              ],
+              { limit: 24, meta: { ...META, candidate_states: [] } },
+            ),
+          };
+        },
+        '/api/v1/forecasts/mandi': () => ({ body: makeAvailableForecast() }),
+      }),
+    );
+
+    renderApp(`/forecast?commodity_id=${ONION_ID}`, { fetchImpl });
+    expect(
+      await screen.findByRole('heading', { name: /Forecast-ready Onion mandis/i }),
+    ).toBeVisible();
+    // Never a request without a crop: the API would answer with Potato.
+    expect(directoryRequests.length).toBeGreaterThan(0);
+    expect(directoryRequests.every((c) => c === ONION_ID)).toBe(true);
+
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(MARKETS[0].name) }));
+    await waitFor(() => expect(screen.getByLabelText('Market')).toHaveValue(MARKETS[0].id));
+    // Choosing a mandi from the Onion directory must not flip the crop back to Potato.
+    expect(screen.getByLabelText('Commodity')).toHaveValue(ONION_ID);
+    expect(screen.getByRole('heading', { name: /Forecast-ready Onion mandis/i })).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText('Commodity'), { target: { value: POTATO_ID } });
+    expect(
+      await screen.findByRole('heading', { name: /Forecast-ready Potato mandis/i }),
+    ).toBeVisible();
+    await waitFor(() => expect(directoryRequests).toContain(POTATO_ID));
   });
 });

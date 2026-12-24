@@ -321,6 +321,21 @@ describeIntegration('farmer profile tables (disposable database)', () => {
         'INSERT INTO farmer_profile (firebase_uid, preferred_state_id) VALUES ($1, $2)',
         ['rollback-uid', state],
       );
+      // The rollback runs only when 0009 is the newest migration, so every later migration is undone
+      // first, newest first. Today that is 0010 (an index only). Extend this when one is added.
+      const journal = JSON.parse(
+        readFileSync(new URL('../migrations/meta/_journal.json', import.meta.url), 'utf8'),
+      );
+      const at0009 = journal.entries.findIndex((e) => e.tag.startsWith('0009_'));
+      const later = journal.entries.slice(at0009 + 1);
+      expect(
+        later.map((e) => e.tag),
+        'a newer migration exists: add its undo statements to this rehearsal',
+      ).toEqual(['0010_obs_conflicts_mandi_active_idx']);
+      await db.owner.query('DROP INDEX public.obs_conflicts_mandi_active_idx');
+      await db.owner.query('DELETE FROM drizzle.__drizzle_migrations WHERE created_at = $1', [
+        later[0].when,
+      ]);
       await db.owner.query(readFileSync(DOWN_SQL, 'utf8'));
       const gone = await db.owner.query(
         `SELECT count(*)::int AS n FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = ANY($1)`,
@@ -332,12 +347,12 @@ describeIntegration('farmer profile tables (disposable database)', () => {
       );
       expect(fn.rows[0].n).toBe(0);
       const after = await counts();
-      expect(after).toEqual({ ...before, journal: before.journal - 1 });
-      // The migration can be applied again, and the tables come back empty.
+      expect(after).toEqual({ ...before, journal: before.journal - 1 - later.length });
+      // The migrations can be applied again (0009, then the later ones), and the tables come back empty.
       const url = new URL(migrationUrl);
       url.pathname = `/${database}`;
       const again = await runMigrations(url.toString());
-      expect(again.applied).toBe(1);
+      expect(again.applied).toBe(1 + later.length);
       const back = await db.owner.query('SELECT count(*)::int AS n FROM farmer_profile');
       expect(back.rows[0].n).toBe(0);
       // The rollback refuses to run unless 0009 is the newest migration.

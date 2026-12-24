@@ -478,9 +478,27 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
   });
 
   it('never substitutes state or national values for a missing mandi price', async () => {
-    const kerala = (await api('/api/v1/states?q=kerala')).body.data[0];
-    // The mandi file ends on 2025-06-11; the state file runs to 2026-07-02.
-    const window = 'from=2026-01-01&to=2026-01-31';
+    // Find, in the data itself, a state and month that have state-level rows but NO mandi rows
+    // (the recent OGD feed gradually fills mandi coverage, so a fixed state/month goes stale).
+    const gap = await direct.query(
+      `WITH sm AS (
+         SELECT state_id, date_trunc('month', observed_date)::date AS m, count(*) AS n
+           FROM state_observations WHERE observed_date >= '2025-06-01' GROUP BY 1, 2),
+       mm AS (
+         SELECT d.state_id, date_trunc('month', o.observed_date)::date AS m
+           FROM mandi_observations o JOIN markets mk ON mk.id = o.market_id
+           JOIN districts d ON d.id = mk.district_id
+          WHERE o.observed_date >= '2025-06-01' GROUP BY 1, 2)
+       SELECT sm.state_id, sm.m::text AS m, (sm.m + interval '1 month - 1 day')::date::text AS last_day
+         FROM sm LEFT JOIN mm ON mm.state_id = sm.state_id AND mm.m = sm.m
+        WHERE mm.m IS NULL ORDER BY sm.n DESC LIMIT 1`,
+    );
+    expect(
+      gap.rows.length,
+      'needs a state/month with state rows and no mandi rows to prove no substitution',
+    ).toBe(1);
+    const kerala = { id: gap.rows[0].state_id };
+    const window = `from=${gap.rows[0].m}&to=${gap.rows[0].last_day}`;
     const mandi = await api(`/api/v1/mandi-prices?state_id=${kerala.id}&${window}`);
     expect(mandi.status).toBe(200);
     expect(mandi.body.data).toEqual([]);
@@ -687,8 +705,29 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     );
     expect(potato).toBeDefined();
 
+    // Expected values come from the database itself (read-only), for the latest OGD day of Potato,
+    // so the test stays correct as the daily sync adds days or the backfill adds markets.
+    const day = (
+      await direct.query(
+        `SELECT max(o.observed_date)::text AS d FROM mandi_observations o
+           JOIN data_sources ds ON ds.id = o.source_id
+          WHERE o.commodity_id = $1 AND ds.code = 'ogd_mandi_daily_prices_api'
+            AND o.is_historical_snapshot = false`,
+        [potato.id],
+      )
+    ).rows[0].d;
+    const dayTruth = (
+      await direct.query(
+        `SELECT count(*)::int AS n, count(DISTINCT market_id)::int AS markets,
+                min(min_price)::float8 AS min_price, max(max_price)::float8 AS max_price
+           FROM mandi_observations WHERE commodity_id = $1 AND observed_date = $2::date`,
+        [potato.id, day],
+      )
+    ).rows[0];
+    expect(dayTruth.n).toBeGreaterThan(0);
+
     const summaryRes = await api(
-      `/api/v1/mandi-prices/summary?commodity_id=${potato.id}&from=2026-12-22&to=2026-12-22`,
+      `/api/v1/mandi-prices/summary?commodity_id=${potato.id}&from=${day}&to=${day}`,
     );
     expect(summaryRes.status).toBe(200);
     expect(summaryRes.body.meta).toMatchObject({
@@ -696,17 +735,16 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
       freshness: {
         is_live: false,
         has_verified_api_updates: true,
-        api_last_date: '2026-12-22',
+        api_last_date: ogdTruth.last_date,
       },
     });
     expect(summaryRes.body.data.summary).toMatchObject({
-      observation_count: 94,
-      market_count: 93,
-      avg_modal_price: 3848.3,
-      min_price: 700,
-      max_price: 6500,
-      first_observed_date: '2026-12-22',
-      last_observed_date: '2026-12-22',
+      observation_count: dayTruth.n,
+      market_count: dayTruth.markets,
+      min_price: dayTruth.min_price,
+      max_price: dayTruth.max_price,
+      first_observed_date: day,
+      last_observed_date: day,
       price_currency: 'INR',
       price_unit: 'quintal',
       unit_basis: 'assumed_from_documentation',
@@ -720,12 +758,12 @@ describe.runIf(state.hasData || requireData)('historical market API on the impor
     });
 
     const rowsRes = await api(
-      `/api/v1/mandi-prices?commodity_id=${potato.id}&from=2026-12-22&to=2026-12-22&limit=100`,
+      `/api/v1/mandi-prices?commodity_id=${potato.id}&from=${day}&to=${day}&limit=100`,
     );
     expect(rowsRes.status).toBe(200);
-    expect(rowsRes.body.data).toHaveLength(94);
+    expect(rowsRes.body.data).toHaveLength(Math.min(100, dayTruth.n));
     for (const r of rowsRes.body.data) {
-      expect(r.observed_date).toBe('2026-12-22');
+      expect(r.observed_date).toBe(day);
       expect(r.price_currency).toBe('INR');
       expect(r.price_unit).toBe('quintal');
       expect(r.unit_basis).toBe('assumed_from_documentation');

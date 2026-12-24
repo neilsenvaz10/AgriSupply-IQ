@@ -175,10 +175,19 @@ describe('reviewed alias decisions', () => {
     }
   });
 
-  it('has no district decisions yet: nothing is mapped without evidence', async () => {
+  it('loads the activated Stage 5A reviewed district and market alias set with zero target leaks on excluded rows', async () => {
     expect(existsSync(join(ALIASES, 'district-aliases.csv'))).toBe(true);
+    expect(existsSync(join(ALIASES, 'market-aliases.csv'))).toBe(true);
     const all = await loadDecisions(ALIASES);
-    expect([...all.keys()].filter((k) => k.startsWith('district|'))).toEqual([]);
+    const districts = [...all.entries()].filter(([k]) => k.startsWith('district|'));
+    const markets = [...all.entries()].filter(([k]) => k.startsWith('market|'));
+    expect(districts.filter(([, v]) => v.status === 'resolved')).toHaveLength(19);
+    expect(districts.filter(([, v]) => v.status !== 'resolved')).toHaveLength(18);
+    expect(markets.filter(([, v]) => v.status === 'resolved')).toHaveLength(1166);
+    expect(markets.filter(([, v]) => v.status !== 'resolved')).toHaveLength(276);
+    for (const [, v] of [...districts, ...markets]) {
+      if (v.status !== 'resolved') expect(v.entityId).toBeNull();
+    }
   });
 
   it('loads reviewed market-aliases.csv decisions scoped by source_code and state|district context', async () => {

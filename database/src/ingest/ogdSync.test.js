@@ -1,10 +1,22 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { formatOgdDiagnostics, ingestOgdBatch, loadOgdDryRunResolver } from './ogdSync.js';
-import { DEFAULT_OGD_RESOURCE_ID } from './ogdClient.js';
+import {
+  formatOgdDiagnostics,
+  ingestOgdBatch,
+  loadOgdDryRunResolver,
+  loadVerifiedOgdSnapshot,
+  persistImmutableOgdBatch,
+  syncOgdDateRange,
+} from './ogdSync.js';
+import {
+  DEFAULT_OGD_RESOURCE_ID,
+  OgdConfigurationError,
+  OgdFetchError,
+  SECONDARY_OGD_RESOURCE_ID,
+} from './ogdClient.js';
 
 const REFERENCE = fileURLToPath(new URL('../../reference/lgd', import.meta.url));
 const tempDir = mkdtempSync(join(tmpdir(), 'fasalytics-ogd-dryrun-unit-'));
@@ -241,5 +253,222 @@ describe('OGD diagnostics & dry-run rejection breakdowns', () => {
     expect(lines).toContain('unsupported commodities: 1 — "Apple" (1)');
     expect(lines).toContain('unmapped states: 1 — "Gao" (1)');
     expect(lines).toContain('unmapped markets: 1 — "Maharashtra | Nashik | Unseen Yard" (1)');
+  });
+
+  it('refuses to ingest truncated batches', async () => {
+    const fakeResolver = await loadOgdDryRunResolver({
+      env: {},
+      databaseDir: tempDir,
+      referenceDir: REFERENCE,
+      decisions: new Map(),
+    });
+    await expect(
+      ingestOgdBatch(
+        {
+          resourceId: SECONDARY_OGD_RESOURCE_ID,
+          endpointReference: `https://api.data.gov.in/resource/${SECONDARY_OGD_RESOURCE_ID}`,
+          pagesFetched: 1,
+          totalReported: 100,
+          sourceCreatedAt: null,
+          sourceUpdatedAt: null,
+          truncated: true,
+          records: [],
+        },
+        {
+          mode: 'dry-run',
+          dryRunResolver: () => fakeResolver.resolver,
+        },
+      ),
+    ).rejects.toThrow(OgdFetchError);
+  });
+
+  it('persists immutable verified snapshots + manifests, refuses secret leaks, and blocks overwrites', () => {
+    const snapRoot = mkdtempSync(join(tmpdir(), 'fasalytics-snap-test-'));
+    try {
+      const secret = 'ogd-secret-never-write';
+      expect(() =>
+        persistImmutableOgdBatch({
+          snapshotDir: snapRoot,
+          fetchResult: {
+            resourceId: SECONDARY_OGD_RESOURCE_ID,
+            pagesFetched: 1,
+            totalReported: 1,
+            truncated: false,
+            records: [{ Commodity: 'Potato', Market: 'Agra', Note: `api-key=${secret}` }],
+          },
+          commodity: 'Potato',
+          requestedDate: '2025-06-12',
+          apiKey: secret,
+        }),
+      ).toThrow(OgdConfigurationError);
+
+      const persisted = persistImmutableOgdBatch({
+        snapshotDir: snapRoot,
+        fetchResult: {
+          resourceId: SECONDARY_OGD_RESOURCE_ID,
+          pagesFetched: 1,
+          totalReported: 1,
+          truncated: false,
+          sourceTitle: 'Variety-wise Daily Market Prices Data of Commodity',
+          schemaFingerprint: 'abcd1234',
+          records: [
+            {
+              State: 'Uttar Pradesh',
+              District: 'Agra',
+              Market: 'Agra',
+              Commodity: 'Potato',
+              Arrival_Date: '12/06/2025',
+              Min_Price: '1100',
+              Max_Price: '1300',
+              Modal_Price: '1200',
+            },
+          ],
+        },
+        commodity: 'Potato',
+        requestedDate: '2025-06-12',
+        requestedRange: { fromDate: '2025-06-12', toDate: '2025-06-12' },
+        apiKey: secret,
+      });
+
+      expect(existsSync(persisted.manifestPath)).toBe(true);
+      expect(existsSync(persisted.csvPath)).toBe(true);
+      expect(existsSync(persisted.rawJsonPath)).toBe(true);
+      expect(persisted.manifest.completionStatus).toBe('complete');
+      expect(persisted.manifest.truncated).toBe(false);
+      expect(persisted.manifest.rowCount).toBe(1);
+      expect(persisted.manifest.snapshotCsvSha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(persisted.manifest.apiSchemaFingerprint).toBe('abcd1234');
+      expect(readFileSync(persisted.manifestPath, 'utf8')).not.toContain(secret);
+
+      const loaded = loadVerifiedOgdSnapshot({
+        snapshotDir: snapRoot,
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        commodity: 'Potato',
+        isoDate: '2025-06-12',
+      });
+      expect(loaded?.fetchResult.records).toHaveLength(1);
+
+      // Tampering with the CSV makes a verified load fail closed LOUDLY (it throws; it never quietly
+      // re-fetches over a damaged snapshot) and the collision check throws too.
+      writeFileSync(persisted.csvPath, 'tampered\n', 'utf8');
+      expect(() =>
+        loadVerifiedOgdSnapshot({
+          snapshotDir: snapRoot,
+          resourceId: SECONDARY_OGD_RESOURCE_ID,
+          commodity: 'Potato',
+          isoDate: '2025-06-12',
+        }),
+      ).toThrow(/Corrupted immutable OGD snapshot/);
+      expect(() =>
+        persistImmutableOgdBatch({
+          snapshotDir: snapRoot,
+          fetchResult: {
+            resourceId: SECONDARY_OGD_RESOURCE_ID,
+            pagesFetched: 1,
+            totalReported: 1,
+            truncated: false,
+            records: [
+              {
+                State: 'Uttar Pradesh',
+                District: 'Agra',
+                Market: 'Agra',
+                Commodity: 'Potato',
+                Arrival_Date: '12/06/2025',
+                Min_Price: '1100',
+                Max_Price: '1300',
+                Modal_Price: '1200',
+              },
+            ],
+          },
+          commodity: 'Potato',
+          requestedDate: '2025-06-12',
+        }),
+      ).toThrow(/collision|differs/i);
+    } finally {
+      rmSync(snapRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('orchestrates secondary date-range backfill, reuses verified snapshots, and rejects primary resource ranges', async () => {
+    const snapRoot = mkdtempSync(join(tmpdir(), 'fasalytics-range-test-'));
+    try {
+      const fakeResolver = await loadOgdDryRunResolver({
+        env: {},
+        databaseDir: tempDir,
+        referenceDir: REFERENCE,
+        decisions: new Map(),
+      });
+
+      await expect(
+        syncOgdDateRange({
+          mode: 'dry-run',
+          dryRunResolver: () => fakeResolver.resolver,
+          env: { DATA_GOV_IN_API_KEY: 'range-test-key' },
+          resourceId: DEFAULT_OGD_RESOURCE_ID,
+          fromDate: '2025-06-12',
+          toDate: '2025-06-13',
+          commodities: ['Potato'],
+          snapshotDir: snapRoot,
+        }),
+      ).rejects.toThrow(OgdConfigurationError);
+
+      const fetchImpl = vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              total: 1,
+              title: 'Variety-wise Daily Market Prices Data of Commodity',
+              records: [
+                {
+                  State: 'Uttar Pradesh',
+                  District: 'Agra',
+                  Market: 'Agra',
+                  Commodity: 'Potato',
+                  Arrival_Date: '12/06/2025',
+                  Min_Price: '1100',
+                  Max_Price: '1300',
+                  Modal_Price: '1200',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+      );
+
+      const first = await syncOgdDateRange({
+        mode: 'dry-run',
+        dryRunResolver: () => fakeResolver.resolver,
+        env: { DATA_GOV_IN_API_KEY: 'range-test-key' },
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        fromDate: '2025-06-12',
+        toDate: '2025-06-13',
+        commodities: ['Potato'],
+        snapshotDir: snapRoot,
+        pageDelayMs: 0,
+        fetchImpl: /** @type {any} */ (fetchImpl),
+      });
+      expect(first.totalTasks).toBe(2);
+      expect(first.fetchedFromApi).toBe(2);
+      expect(first.reusedFromSnapshot).toBe(0);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+      const second = await syncOgdDateRange({
+        mode: 'dry-run',
+        dryRunResolver: () => fakeResolver.resolver,
+        env: { DATA_GOV_IN_API_KEY: 'range-test-key' },
+        resourceId: SECONDARY_OGD_RESOURCE_ID,
+        fromDate: '2025-06-12',
+        toDate: '2025-06-13',
+        commodities: ['Potato'],
+        snapshotDir: snapRoot,
+        pageDelayMs: 0,
+        fetchImpl: /** @type {any} */ (fetchImpl),
+      });
+      expect(second.fetchedFromApi).toBe(0);
+      expect(second.reusedFromSnapshot).toBe(2);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    } finally {
+      rmSync(snapRoot, { recursive: true, force: true });
+    }
   });
 });

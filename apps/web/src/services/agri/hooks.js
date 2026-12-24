@@ -198,7 +198,7 @@ export function useMandiForecast(
 }
 
 /**
- * Markets verified against Potato continuity & backtest eligibility criteria
+ * Markets verified against the continuity & backtest eligibility criteria
  * (`GET /api/v1/forecasts/eligible-markets`).
  *
  * @param {{ commodityId?: string, stateId?: string, districtId?: string, q?: string }} [filters]
@@ -218,7 +218,7 @@ export function useEligibleForecastMarkets(
     JSON.stringify(['eligible-forecast-markets', params, pageSize]),
     (client, cursor, signal) =>
       historical.eligibleForecastMarkets(client, { ...params, limit: pageSize, cursor }, signal),
-    { enabled, unavailableReason: 'Loading forecast-ready Potato mandis.' },
+    { enabled, unavailableReason: 'Loading forecast-ready mandis.' },
   );
 }
 

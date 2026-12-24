@@ -437,6 +437,9 @@ export const observationConflicts = pgTable(
     index('obs_conflicts_open_idx')
       .on(t.status)
       .where(sql`${t.status} = 'open'`),
+    index('obs_conflicts_mandi_active_idx')
+      .on(t.mandiObservationId)
+      .where(sql`${t.factType} = 'mandi_price' AND ${t.status} <> 'dismissed'`),
     check(
       'obs_conflicts_type_ck',
       sql`${t.factType} IN ('mandi_price', 'state_observation', 'national_commodity_price', 'wpi_index')`,

@@ -90,10 +90,17 @@ describe.runIf(guard.ok)(
       if (existingPotato.rows.length > 0) {
         ids['C_POTATO'] = existingPotato.rows[0].id;
       } else {
-        ids['C_POTATO'] = (
-          await owner.query(`INSERT INTO commodities (name) VALUES ($1) RETURNING id`, ['Potato'])
-        ).rows[0].id;
-        ids['CREATED_POTATO'] = ids['C_POTATO'];
+        const insertedPotato = await owner.query(
+          `INSERT INTO commodities (name) VALUES ('Potato') ON CONFLICT (normalized_name) DO NOTHING RETURNING id`,
+        );
+        if (insertedPotato.rows.length > 0) {
+          ids['C_POTATO'] = insertedPotato.rows[0].id;
+          ids['CREATED_POTATO'] = ids['C_POTATO'];
+        } else {
+          ids['C_POTATO'] = (
+            await owner.query(`SELECT id FROM commodities WHERE name = 'Potato'`)
+          ).rows[0].id;
+        }
       }
       ids['C_EMPTY'] = (
         await owner.query(`INSERT INTO commodities (name) VALUES ($1) RETURNING id`, [

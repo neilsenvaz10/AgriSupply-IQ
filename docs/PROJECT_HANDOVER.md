@@ -1,17 +1,17 @@
 # FASALYTICS project handover
 
 > Written for a new engineer or assistant taking over the repository. Facts below were checked against the
-> repository on **2026-12-23** unless marked _unverified_. When this file and the code disagree, the code wins:
+> repository on **2026-12-24** unless marked _unverified_. When this file and the code disagree, the code wins:
 > fix this file. It contains no credentials, tokens or private data and must stay that way.
 
 ## 1. Verified Git baseline
 
-| Item | Value (checked 2026-12-23, at the start of Milestone 13.3) |
+| Item | Value (checked 2026-12-24, during Milestone 14.1) |
 | --- | --- |
 | Repository | `neilsenvaz10/AgriSupply-IQ` (remote `origin`, https) |
-| Branch / HEAD | `main` at `4ca2e9f` (`feat(auth): add Firebase farmer authentication and saved profiles`), equal to `origin/main` |
-| Working tree | uncommitted: the Milestone 13.2 migration-0009 privilege fix, then the Milestone 13.3 work (see section 9). **Git is owned by Antigravity.** |
-| CI | the 13.1 commit passed all five jobs (reported by the owner, not re-verified here) |
+| Branch / HEAD | `main` at `570be1e` (`feat(ux): improve forecast clarity, saved farmer defaults, district filters and mobile nav`), after `4f76237` (Milestone 13.3) |
+| Working tree | uncommitted: migration `0010`, the active alias files, the unified representative-price code, OGD range sync and the Stage 2C to 5E reports (Milestone 14.1), plus the Stage 5C/5D/5E changes. **Git is owned by Antigravity.** Migration 0010 is applied to the development database but not committed. |
+| CI | not re-verified here |
 
 Earlier history: Milestone 13.1 (Firebase sign-in and saved profiles, `4ca2e9f`); OGD daily ingestion and portable market aliases (`f8443e1`);
 OGD freshness and provenance labels; the farmer price forecasting page; the Express forecast gateway; the causal mandi forecasting
@@ -113,19 +113,12 @@ database 31 files / 578 passed, 16 skipped through `test:disposable` (and 552 pa
 
 ## 9. Current milestone and next steps
 
-**Milestone 13.3: security, reliability and production readiness** (this working tree, uncommitted; Git is owned by Antigravity).
-Includes the Milestone 13.2 fix to migration 0009 (profile tables private to the application role).
+**Milestone 14.1** (Stages 2C to 5E). Start with `docs/FASALYTICS_CURRENT_PROJECT_CONTEXT.md` (verified state, labelled by evidence), then the Stage 5C, 5D and 5E reports in
+`docs/geography`, `docs/security/FASALYTICS_SECURITY_AND_PERFORMANCE_REVIEW.md`, `docs/product/FASALYTICS_NEXT_PRODUCT_MILESTONES.md`, and the runbooks in `docs/operations`
+(`DEVELOPER_RUNBOOK.md`, `OGD_DAILY_SYNC_RUNBOOK.md`).
 
-1. **Database privileges:** migration 0009 revokes everything from every role but the application role; `src/ingest/privileges.js` no longer re-grants it;
-   `db:verify` and tests assert it; rollback rehearsed on a restored copy of the development backup.
-2. **`db:verify` safety:** explicit URLs only, no `.env` fallback, development targets (port 5433, `db`) refused, token proof for every URL in the
-   environment, never prints credentials; new read-only `db:inspect`; CI's disposable database moved to port 55433.
-3. **API hardening:** rate limiting (`middleware/rateLimit.js`, `429 RATE_LIMITED`), `API_TRUST_PROXY`, 8 KB body limit on `/me`, verifier outages logged by code only,
-   rate-limit headers exposed over CORS, more authorization-gap tests.
-4. **Dependencies:** API and web audits at 0; React Router 7.18.8; Vite 8.4.5; Express stays on 5.3.0.
-5. **Product regression:** public pages, real-data forecast (Potato), mobile and desktop layouts verified in a browser against a restored copy of the backup.
+Where things stand (2026-12-24): the development database has migrations 0000 to 0010, 1,610 markets and OGD data to 22 Dec 2026 for Potato, Onion and Wheat; the Docker stack
+was rebuilt and runs the unified daily-median code; forecasting covers Potato, Onion and Wheat; a rolling 3-day OGD sync exists (`ogd:sync --days 3`) but is **not scheduled and has never written**.
 
-Next steps, each needing separate approval: (a) review and commit this work (Antigravity); (b) apply migration 0009 to the development database
-(backup exists at `AgriSupply-IQ-backups/migration-0009-20261223`, SHA-256 in the neighbouring file; take a new one if the importer ran since), then
-`db:inspect`; (c) rebuild `api` and `web` with `docker compose --env-file database/.env --env-file .env.firebase build api web` and
-`up -d --no-deps api web`; (d) a real-phone SMS test; (e) a shared rate-limit store and TLS before any deployment.
+Next steps, each needing the owner or Antigravity: (a) commit the pending work; (b) decide on unattended sync writes and a catch-up of 23 Dec 2026 (fresh backup first); (c) confirm Onion/Wheat forecasting;
+(d) review the source data of Pothencode (Kerala), the one mandi counted by the SQL screen but excluded by the forecast service's price screening; (e) Compare Mandis, then What-If Simulator; (f) the production-readiness list in the security review.

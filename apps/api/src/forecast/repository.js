@@ -44,41 +44,89 @@ export async function getForecastObservations(client, params) {
   /** @type {unknown[]} */
   const values = [params.commodity_id, params.market_id];
   let dateClause = '';
+  let conflictDateClause = '';
   if (params.as_of_date) {
     values.push(params.as_of_date);
     dateClause = `AND o.observed_date <= $3::date`;
+    conflictDateClause = `AND mo.observed_date <= $3::date`;
   }
   values.push(MAX_FORECAST_OBSERVATIONS);
 
   const fetched = await rows(
     client,
-    `SELECT o.observed_date::text AS observed_date,
-            o.modal_price, o.min_price, o.max_price,
-            o.price_currency, o.price_unit, o.unit_basis,
-            o.variety_label, o.grade, o.quality_status, o.quality_flags
-       FROM mandi_observations o
-      WHERE o.commodity_id = $1
-        AND o.market_id = $2
-        ${dateClause}
-      ORDER BY o.observed_date DESC, o.id DESC
-      LIMIT $${values.length}`,
+    `WITH raw_quotes AS (
+       SELECT o.observed_date::text AS observed_date,
+              o.observed_date AS sort_date,
+              o.id::text AS sort_id,
+              o.modal_price, o.min_price, o.max_price,
+              o.price_currency, o.price_unit, o.unit_basis,
+              o.variety_label, o.grade, o.quality_status, o.quality_flags,
+              o.is_historical_snapshot
+         FROM mandi_observations o
+        WHERE o.commodity_id = $1
+          AND o.market_id = $2
+          ${dateClause}
+       UNION ALL
+       SELECT mo.observed_date::text AS observed_date,
+              mo.observed_date AS sort_date,
+              oc.id::text AS sort_id,
+              CASE WHEN (oc.incoming_record->'values'->>'modal_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                   THEN (oc.incoming_record->'values'->>'modal_price')::numeric END AS modal_price,
+              CASE WHEN (oc.incoming_record->'values'->>'min_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                   THEN (oc.incoming_record->'values'->>'min_price')::numeric END AS min_price,
+              CASE WHEN (oc.incoming_record->'values'->>'max_price') ~ '^-?[0-9]+(\\.[0-9]+)?$'
+                   THEN (oc.incoming_record->'values'->>'max_price')::numeric END AS max_price,
+              COALESCE(oc.incoming_record->'values'->>'price_currency', mo.price_currency) AS price_currency,
+              COALESCE(oc.incoming_record->'values'->>'price_unit', mo.price_unit) AS price_unit,
+              COALESCE(oc.incoming_record->'values'->>'unit_basis', mo.unit_basis) AS unit_basis,
+              COALESCE(oc.incoming_record->'values'->>'variety_label', mo.variety_label) AS variety_label,
+              COALESCE(oc.incoming_record->'values'->>'grade', mo.grade) AS grade,
+              COALESCE(oc.incoming_record->'values'->>'quality_status', mo.quality_status) AS quality_status,
+              mo.quality_flags,
+              mo.is_historical_snapshot
+         FROM observation_conflicts oc
+         JOIN mandi_observations mo ON mo.id = oc.mandi_observation_id
+        WHERE mo.commodity_id = $1
+          AND mo.market_id = $2
+          AND oc.fact_type = 'mandi_price'
+          AND oc.status <> 'dismissed'
+          ${conflictDateClause}
+     ),
+     recent_dates AS (
+       SELECT DISTINCT sort_date
+         FROM raw_quotes
+        ORDER BY sort_date DESC
+        LIMIT $${values.length}
+     )
+     SELECT q.observed_date,
+            q.modal_price, q.min_price, q.max_price,
+            q.price_currency, q.price_unit, q.unit_basis,
+            q.variety_label, q.grade, q.quality_status, q.quality_flags,
+            q.is_historical_snapshot
+       FROM raw_quotes q
+       JOIN recent_dates rd ON rd.sort_date = q.sort_date
+      ORDER BY q.sort_date ASC, q.sort_id ASC`,
     values,
   );
 
-  // Reverse so FastAPI receives strictly ascending chronological order.
-  return fetched.reverse().map((r) => ({
-    observed_date: r.observed_date,
-    modal_price: num(r.modal_price),
-    min_price: num(r.min_price),
-    max_price: num(r.max_price),
-    price_currency: r.price_currency,
-    price_unit: r.price_unit,
-    unit_basis: r.unit_basis,
-    variety_label: r.variety_label,
-    grade: r.grade,
-    quality_status: r.quality_status,
-    quality_flags: Array.isArray(r.quality_flags) ? r.quality_flags : [],
-  }));
+  return fetched
+    .map((r) => ({
+      observed_date: r.observed_date,
+      modal_price: num(r.modal_price),
+      min_price: num(r.min_price),
+      max_price: num(r.max_price),
+      price_currency: r.price_currency,
+      price_unit: r.price_unit,
+      unit_basis: r.unit_basis,
+      variety_label: r.variety_label,
+      grade: r.grade,
+      quality_status: r.quality_status,
+      quality_flags: Array.isArray(r.quality_flags) ? r.quality_flags : [],
+      is_historical_snapshot: Boolean(r.is_historical_snapshot),
+    }))
+    .sort((a, b) =>
+      a.observed_date < b.observed_date ? -1 : a.observed_date > b.observed_date ? 1 : 0,
+    );
 }
 
 /**
@@ -131,39 +179,96 @@ export async function listForecastCandidateMarkets(client, commodityId) {
   const fetched = await rows(
     client,
     `WITH per_day AS (
-       SELECT o.market_id, o.observed_date
-         FROM mandi_observations o
-        WHERE o.commodity_id = $1
-          AND o.modal_price IS NOT NULL
-          AND o.modal_price > 0
-        GROUP BY o.market_id, o.observed_date
+       SELECT q.market_id, q.observed_date
+         FROM (
+           SELECT o.market_id, o.observed_date
+             FROM mandi_observations o
+            WHERE o.commodity_id = $1
+              AND o.modal_price IS NOT NULL
+              AND o.modal_price > 0
+           UNION ALL
+           SELECT mo.market_id, mo.observed_date
+             FROM observation_conflicts oc
+             JOIN mandi_observations mo ON mo.id = oc.mandi_observation_id
+            WHERE mo.commodity_id = $1
+              AND oc.fact_type = 'mandi_price'
+              AND oc.status <> 'dismissed'
+              AND (oc.incoming_record->'values'->>'modal_price') ~ '^[0-9]+(\\.[0-9]+)?$'
+              AND (oc.incoming_record->'values'->>'modal_price')::numeric > 0
+         ) q
+        GROUP BY q.market_id, q.observed_date
      ),
      gapped AS (
        SELECT market_id,
               observed_date,
-              observed_date - LAG(observed_date) OVER (PARTITION BY market_id ORDER BY observed_date) AS gap_days
+              observed_date - LAG(observed_date) OVER (PARTITION BY market_id ORDER BY observed_date) AS raw_gap_days
          FROM per_day
      ),
+     regimes AS (
+       SELECT market_id,
+              observed_date,
+              raw_gap_days,
+              SUM(CASE WHEN raw_gap_days > $4 THEN 1 ELSE 0 END)
+                OVER (PARTITION BY market_id ORDER BY observed_date) AS regime_seq
+         FROM gapped
+     ),
+     regime_gaps AS (
+       SELECT market_id,
+              regime_seq,
+              observed_date,
+              CASE WHEN raw_gap_days IS NOT NULL AND raw_gap_days <= $4 THEN raw_gap_days ELSE NULL END AS intra_gap_days
+         FROM regimes
+     ),
      units AS (
-       SELECT o.market_id,
-              count(DISTINCT (upper(trim(o.price_currency)), lower(trim(o.price_unit)), lower(trim(o.unit_basis))))::int AS unit_variants,
-              min(upper(trim(o.price_currency))) AS price_currency,
-              min(lower(trim(o.price_unit))) AS price_unit
-         FROM mandi_observations o
-        WHERE o.commodity_id = $1
-          AND o.modal_price IS NOT NULL
-          AND o.modal_price > 0
-        GROUP BY o.market_id
+       SELECT q.market_id,
+              count(DISTINCT (upper(trim(q.price_currency)), lower(trim(q.price_unit))))::int AS unit_variants,
+              min(upper(trim(q.price_currency))) AS price_currency,
+              min(lower(trim(q.price_unit))) AS price_unit
+         FROM (
+           SELECT o.market_id, o.price_currency, o.price_unit
+             FROM mandi_observations o
+            WHERE o.commodity_id = $1
+              AND o.modal_price IS NOT NULL
+              AND o.modal_price > 0
+           UNION ALL
+           SELECT mo.market_id,
+                  COALESCE(oc.incoming_record->'values'->>'price_currency', mo.price_currency) AS price_currency,
+                  COALESCE(oc.incoming_record->'values'->>'price_unit', mo.price_unit) AS price_unit
+             FROM observation_conflicts oc
+             JOIN mandi_observations mo ON mo.id = oc.mandi_observation_id
+            WHERE mo.commodity_id = $1
+              AND oc.fact_type = 'mandi_price'
+              AND oc.status <> 'dismissed'
+              AND (oc.incoming_record->'values'->>'modal_price') ~ '^[0-9]+(\\.[0-9]+)?$'
+              AND (oc.incoming_record->'values'->>'modal_price')::numeric > 0
+         ) q
+        GROUP BY q.market_id
      ),
      agg AS (
-       SELECT g.market_id,
+       SELECT rg.market_id,
+              rg.regime_seq,
               count(*)::int AS observed_days,
-              min(g.observed_date)::text AS first_observed_date,
-              max(g.observed_date)::text AS last_observed_date,
-              ((max(g.observed_date) - min(g.observed_date)) + 1)::int AS span_days,
-              COALESCE(max(g.gap_days), 0)::int AS max_gap_days
-         FROM gapped g
-        GROUP BY g.market_id
+              min(rg.observed_date)::text AS first_observed_date,
+              max(rg.observed_date)::text AS last_observed_date,
+              ((max(rg.observed_date) - min(rg.observed_date)) + 1)::int AS span_days,
+              COALESCE(max(rg.intra_gap_days), 0)::int AS max_gap_days
+         FROM regime_gaps rg
+        GROUP BY rg.market_id, rg.regime_seq
+     ),
+     best_regime AS (
+       SELECT DISTINCT ON (a.market_id)
+              a.market_id,
+              a.observed_days,
+              a.first_observed_date,
+              a.last_observed_date,
+              a.span_days,
+              a.max_gap_days,
+              round(a.observed_days::numeric / NULLIF(a.span_days, 0), 4)::float8 AS coverage_ratio
+         FROM agg a
+        WHERE a.observed_days >= $2
+          AND (a.observed_days::numeric / NULLIF(a.span_days, 0)) >= $3
+          AND a.max_gap_days <= $4
+        ORDER BY a.market_id, a.regime_seq DESC
      )
      SELECT m.id AS market_id,
             m.name AS market_name,
@@ -173,23 +278,20 @@ export async function listForecastCandidateMarkets(client, commodityId) {
             s.name AS state_name,
             d.id AS district_id,
             d.name AS district_name,
-            a.observed_days,
-            a.span_days,
-            a.first_observed_date,
-            a.last_observed_date,
-            a.max_gap_days,
-            round(a.observed_days::numeric / NULLIF(a.span_days, 0), 4)::float8 AS coverage_ratio
-       FROM agg a
-       JOIN units u ON u.market_id = a.market_id
-       JOIN markets m ON m.id = a.market_id
+            b.observed_days,
+            b.span_days,
+            b.first_observed_date,
+            b.last_observed_date,
+            b.max_gap_days,
+            b.coverage_ratio
+       FROM best_regime b
+       JOIN units u ON u.market_id = b.market_id
+       JOIN markets m ON m.id = b.market_id
        JOIN states s ON s.id = m.state_id
        LEFT JOIN districts d ON d.id = m.district_id
       WHERE u.unit_variants = 1
         AND u.price_currency = 'INR'
         AND u.price_unit = 'quintal'
-        AND a.observed_days >= $2
-        AND (a.observed_days::numeric / NULLIF(a.span_days, 0)) >= $3
-        AND a.max_gap_days <= $4
       ORDER BY s.name, m.name, m.id::text`,
     [commodityId, MIN_ELIGIBLE_OBSERVED_DAYS, MIN_ELIGIBLE_COVERAGE_RATIO, MAX_ELIGIBLE_GAP_DAYS],
   );

@@ -46,6 +46,7 @@ class MandiObservationInput(BaseModel):
     grade: str | None = Field(default=None, max_length=64)
     quality_status: str | None = Field(default=None, max_length=32)
     quality_flags: list[str] = Field(default_factory=list, max_length=20)
+    is_historical_snapshot: bool | None = None
 
 
 class MandiModalForecastRequest(BaseModel):
@@ -89,12 +90,18 @@ class EligibilityReport(BaseModel):
     excluded_non_positive_rows: int
     screened_unit_anomaly_rows: int
     reasons: list[str]
+    contiguous_regimes_count: int = 0
+    active_regime: Literal["historical", "recent"] | None = None
 
 
 class ActualDailyPoint(BaseModel):
     observed_date: dt.date
     modal_price: float
     raw_row_count: int
+    min_price: float | None = None
+    max_price: float | None = None
+    spread_pct: float | None = None
+    high_intraday_dispersion: bool = False
 
 
 class ActualSeriesBlock(BaseModel):
@@ -145,6 +152,10 @@ class ForecastBlock(BaseModel):
     cutoff_date: dt.date
     is_live_forecast: Literal[False] = False
     dataset_last_observed_date: dt.date
+    regime: Literal["historical", "recent"] = "historical"
+    regime_start_date: dt.date | None = None
+    regime_end_date: dt.date | None = None
+    separated_recent_observed_days: int | None = None
     selected_model: BaselineName
     selection_reason: str
     model_version: str

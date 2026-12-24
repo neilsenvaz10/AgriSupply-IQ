@@ -671,8 +671,8 @@ describe('GET /api/v1/forecasts/eligible-markets', () => {
     expect(search.body.data.map((item) => item.market.name)).toEqual(['Tarakeswar']);
   });
 
-  it('returns an empty list for valid non-Potato commodities and 404 for unknown commodity UUID', async () => {
-    const nonPotato = makeCandidatesPool({ commodity: { id: ONION_ID, name: 'Onion' } });
+  it('returns an empty list for unsupported commodities (with the supported list) and 404 for unknown commodity UUID', async () => {
+    const nonPotato = makeCandidatesPool({ commodity: { id: ONION_ID, name: 'Tomato' } });
     const fetchImpl = vi.fn();
     const res1 = await request(
       createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
@@ -683,6 +683,7 @@ describe('GET /api/v1/forecasts/eligible-markets', () => {
     expect(res1.status).toBe(200);
     expect(validate(eligibleResponseSchema('200'), res1.body)).toEqual([]);
     expect(res1.body.data).toEqual([]);
+    expect(res1.body.meta.supported_commodities).toEqual(['Potato', 'Onion', 'Wheat']);
     expect(fetchImpl).not.toHaveBeenCalled();
 
     const missing = makeCandidatesPool({ commodity: /** @type {any} */ (null) });
@@ -736,5 +737,54 @@ describe('GET /api/v1/forecasts/eligible-markets', () => {
     expect(failRes.status).toBe(503);
     expect(failRes.body.error.code).toBe('DEPENDENCY_UNREACHABLE');
     expect(failRes.text).not.toContain('internal-ml.secret');
+  });
+
+  it('forwards is_historical_snapshot and validates regime + separated recent metadata against OpenAPI', async () => {
+    const mlBody = makeAvailableMlResponse();
+    mlBody.eligibility.contiguous_regimes_count = 2;
+    mlBody.eligibility.active_regime = 'historical';
+    mlBody.forecast.regime = 'historical';
+    mlBody.forecast.regime_start_date = '2023-06-06';
+    mlBody.forecast.regime_end_date = '2025-06-11';
+    mlBody.forecast.dataset_last_observed_date = '2026-12-22';
+    mlBody.forecast.separated_recent_observed_days = 1;
+
+    const fake = makeFakePool({
+      observations: [
+        {
+          observed_date: '2025-06-11',
+          modal_price: '1260.0000',
+          min_price: '1220.0000',
+          max_price: '1300.0000',
+          price_currency: 'INR',
+          price_unit: 'quintal',
+          unit_basis: 'assumed_from_documentation',
+          variety_label: 'Jyoti',
+          grade: 'FAQ',
+          quality_status: 'accepted',
+          quality_flags: [],
+          is_historical_snapshot: true,
+        },
+      ],
+    });
+    const fetchMock = vi.fn(async (_url, init) => {
+      const forwarded = JSON.parse(String(init?.body ?? '{}'));
+      expect(forwarded.observations[0].is_historical_snapshot).toBe(true);
+      return new Response(JSON.stringify(mlBody), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    const app = createApp(testConfig({ mlServiceUrl: 'http://intelligence:8000' }), {
+      pool: fake.pool,
+      fetchImpl: /** @type {any} */ (fetchMock),
+    });
+    const res = await request(app).get(
+      `/api/v1/forecasts/mandi?commodity_id=${COMMODITY_ID}&market_id=${MARKET_ID}`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.data.forecast.regime).toBe('historical');
+    expect(res.body.data.forecast.separated_recent_observed_days).toBe(1);
+    expect(validate({ $ref: '#/components/schemas/MandiForecastResponse' }, res.body)).toEqual([]);
   });
 });

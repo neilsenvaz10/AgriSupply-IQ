@@ -71,6 +71,13 @@
       "when": 1798008999519,
       "tag": "0009_farmer_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798052586621,
+      "tag": "0010_obs_conflicts_mandi_active_idx",
+      "breakpoints": true
     }
   ]
 }

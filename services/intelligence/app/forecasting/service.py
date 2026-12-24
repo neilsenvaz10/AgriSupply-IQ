@@ -32,10 +32,27 @@ def _build_disclosures(
     verification_status: str,
     district_status: str,
     screened_anomalies: int,
+    active_regime: str | None = None,
+    separated_recent_observed_days: int | None = None,
+    dataset_last_observed_date: dt.date | None = None,
 ) -> list[str]:
     notes = list(_STANDARD_DISCLOSURES)
     if cutoff_date is not None:
         notes.append(f"Forecast cutoff date: {cutoff_date.isoformat()}.")
+    if active_regime == "historical":
+        notes.append("Active forecasting regime: historical continuous series.")
+        if separated_recent_observed_days and dataset_last_observed_date is not None:
+            notes.append(
+                f"Isolated recent OGD batch(es) ({separated_recent_observed_days} observed day(s) "
+                f"through {dataset_last_observed_date.isoformat()}) are separated from the "
+                "historical series by a >31-day gap and do not alter historical forecast "
+                "continuity until an independent 365-day continuous recent regime is established."
+            )
+    elif active_regime == "recent":
+        notes.append(
+            "Active forecasting regime: recent continuous series meeting full 365-day, "
+            "60% coverage, and <=31-day gap eligibility."
+        )
     if verification_status == "unverified":
         notes.append(
             "Market identity is unverified (created from historical source labels "
@@ -68,6 +85,9 @@ def generate_mandi_modal_forecast(
         verification_status=request.market.verification_status,
         district_status=request.market.district_status,
         screened_anomalies=prepared.eligibility.screened_unit_anomaly_rows,
+        active_regime=prepared.active_regime,
+        separated_recent_observed_days=prepared.separated_recent_observed_days,
+        dataset_last_observed_date=prepared.dataset_last_observed_date,
     )
     meta = ForecastMeta(
         notice=(
@@ -147,7 +167,11 @@ def generate_mandi_modal_forecast(
 
     forecast_block = ForecastBlock(
         cutoff_date=last_date,
-        dataset_last_observed_date=last_date,
+        dataset_last_observed_date=prepared.dataset_last_observed_date or last_date,
+        regime=prepared.active_regime or "historical",
+        regime_start_date=prepared.regime_start_date,
+        regime_end_date=prepared.regime_end_date,
+        separated_recent_observed_days=prepared.separated_recent_observed_days,
         selected_model=eval_result.selected_model,
         selection_reason=eval_result.selection_reason or "",
         model_version=MODEL_VERSION,

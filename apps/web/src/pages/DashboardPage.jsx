@@ -724,18 +724,42 @@ export function DashboardPage() {
 
                   <Card as="article" className="flex flex-col gap-1.5">
                     <p className="font-label-xs text-label-xs font-bold uppercase tracking-wider text-on-surface-variant">
-                      Average modal price
+                      {summary.representative_modal_price !== undefined
+                        ? 'Representative modal price (median)'
+                        : 'Average modal price'}
                     </p>
                     <p className="font-metric-lg text-metric-lg font-extrabold text-primary">
-                      {summary.mixed_units ? 'Mixed units' : formatRupees(summary.avg_modal_price)}
+                      {summary.mixed_units
+                        ? 'Mixed units'
+                        : formatRupees(
+                            summary.representative_modal_price !== undefined
+                              ? summary.representative_modal_price
+                              : summary.avg_modal_price,
+                          )}
                     </p>
                     <p className="font-label-xs text-label-xs font-semibold text-on-surface">
                       {describeUnitProvenance(summary)}
                     </p>
                     <p className="font-label-xs text-label-xs text-on-surface-variant">
-                      Simple average of each record’s most commonly traded (modal) price (1 quintal
-                      = 100 kg) — not weighted by arrival volume.
+                      {summary.representative_modal_price !== undefined
+                        ? `Causal anomaly-screened daily median across ${formatCount(summary.quote_count ?? summary.observation_count)} valid quote(s) (1 quintal = 100 kg) — never weighted by fabricated volume.`
+                        : 'Simple average of each record’s most commonly traded (modal) price (1 quintal = 100 kg) — not weighted by arrival volume.'}
                     </p>
+                    {summary.high_intraday_dispersion ? (
+                      <Chip icon="warning" tone="caution">
+                        Multiple lots (&gt;20% spread) on{' '}
+                        {formatCount(summary.high_dispersion_days ?? 1)} day(s)
+                        {summary.max_intraday_spread_pct
+                          ? ` · up to ${summary.max_intraday_spread_pct}%`
+                          : ''}
+                      </Chip>
+                    ) : null}
+                    {(summary.screened_outlier_count ?? 0) > 0 ? (
+                      <p className="font-label-xs text-label-xs text-on-surface-variant">
+                        Excluded {formatCount(summary.screened_outlier_count)} anomalous quote(s)
+                        causally before computing daily medians.
+                      </p>
+                    ) : null}
                   </Card>
 
                   <Card as="article" className="flex flex-col gap-1.5">
@@ -824,12 +848,16 @@ export function DashboardPage() {
               );
             }
             const points = series
-              .filter((p) => p.avg_modal_price !== null)
-              .map((p) => ({
-                id: p.observed_date,
-                date: p.observed_date,
-                value: p.avg_modal_price,
-              }));
+              .map((p) => {
+                const rep =
+                  p.representative_modal_price !== undefined
+                    ? p.representative_modal_price
+                    : p.avg_modal_price;
+                return rep !== null
+                  ? { id: p.observed_date, date: p.observed_date, value: rep }
+                  : null;
+              })
+              .filter(Boolean);
             if (points.length === 0) {
               return (
                 <EmptyState
@@ -985,11 +1013,29 @@ export function DashboardPage() {
                         <p className="font-metric-md text-metric-md font-extrabold text-primary">
                           {!compatible || stats.mixed_units
                             ? 'Not comparable'
-                            : formatRupees(stats.avg_modal_price)}
+                            : formatRupees(
+                                stats.representative_modal_price !== undefined
+                                  ? stats.representative_modal_price
+                                  : stats.avg_modal_price,
+                              )}
                         </p>
                         <p className="font-label-xs text-label-xs text-on-surface-variant">
-                          Avg modal · {describeUnitProvenance(stats)}
+                          {stats.representative_modal_price !== undefined
+                            ? 'Daily median modal'
+                            : 'Avg modal'}{' '}
+                          · {describeUnitProvenance(stats)}
                         </p>
+                        {stats.high_intraday_dispersion ? (
+                          <Chip icon="warning" tone="caution">
+                            Multiple lots (&gt;20% spread)
+                            {stats.representative_min_price !== null &&
+                            stats.representative_min_price !== undefined &&
+                            stats.representative_max_price !== null &&
+                            stats.representative_max_price !== undefined
+                              ? `: ${formatRupees(stats.representative_min_price)}–${formatRupees(stats.representative_max_price)}`
+                              : ''}
+                          </Chip>
+                        ) : null}
                         <p className="font-label-xs text-label-xs text-on-surface-variant">
                           Min – max:{' '}
                           {!compatible || stats.mixed_units || stats.observation_count === 0
