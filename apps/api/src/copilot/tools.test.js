@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOWED_TOOL_NAMES, COPILOT_TOOLS, executeCopilotTool, windowLabelled } from './tools.js';
+import {
+  ALLOWED_TOOL_NAMES,
+  COPILOT_TOOLS,
+  describeSelectedContext,
+  executeCopilotTool,
+  windowLabelled,
+} from './tools.js';
 
 const POTATO_ID = '00000000-0000-4000-8000-000000000050';
 const M1 = '00000000-0000-4000-8000-000000000201';
@@ -239,5 +245,155 @@ describe('copilot read-only tool registry', () => {
     expect(multi.facts[0].sublabel).toBe(
       'Window median (2026-12-10 to 2026-12-24) — not latest day',
     );
+  });
+});
+
+/** A recording pool: `handler(sql, params)` returns the rows for each query. */
+function recordingPool(handler) {
+  const log = [];
+  return {
+    log,
+    pool: /** @type {any} */ ({
+      async connect() {
+        return {
+          async query(sql, params) {
+            const text = String(sql);
+            if (/^(BEGIN|COMMIT|ROLLBACK|SET)/.test(text)) return { rows: [] };
+            log.push({ sql: text, params });
+            return { rows: handler(text, params) ?? [] };
+          },
+          release() {},
+        };
+      },
+    }),
+  };
+}
+
+const MANDIS = [
+  { id: 'm-a', name: 'Ahmedabad(Chimanbhai Patal Market Vasana)', state_name: 'GUJARAT' },
+  { id: 'm-b', name: 'Ahmedabad(Naroda)', state_name: 'GUJARAT' },
+  { id: 'm-c', name: 'Aarah', state_name: 'BIHAR' },
+];
+const toolCtx = (pool) => ({
+  pool,
+  mlConfig: { mlServiceUrl: null, mlServiceTimeoutMs: 1000 },
+  now: NOW,
+});
+
+describe('resolve_entities name matching (D3)', () => {
+  it('resolves a partial typed name to its single canonical mandi as a candidate, never silently', async () => {
+    const { pool } = recordingPool((sql) =>
+      sql.includes('lower(m.name)') ? [] : sql.includes('FROM markets m') ? MANDIS : [],
+    );
+    const out = await executeCopilotTool(
+      'resolve_entities',
+      { market_names: ['Ahmedabad Chimanbhai Patal'] },
+      toolCtx(pool),
+    );
+    expect(/** @type {any} */ (out.modelPayload).markets).toEqual([]);
+    expect(/** @type {any} */ (out.modelPayload).market_candidates).toEqual([
+      {
+        query: 'ahmedabad chimanbhai patal',
+        ambiguous: false,
+        match: 'contains_all_words',
+        candidates: [MANDIS[0]],
+      },
+    ]);
+  });
+
+  it('flags several matching mandis as ambiguous and returns all of them (never picks one)', async () => {
+    const { pool } = recordingPool((sql) =>
+      sql.includes('lower(m.name)') ? [] : sql.includes('FROM markets m') ? MANDIS : [],
+    );
+    const out = await executeCopilotTool(
+      'resolve_entities',
+      { market_names: ['Ahmedabad'] },
+      toolCtx(pool),
+    );
+    const cand = /** @type {any} */ (out.modelPayload).market_candidates[0];
+    expect(cand.ambiguous).toBe(true);
+    expect(cand.candidates.map((c) => c.id)).toEqual(['m-a', 'm-b']);
+  });
+
+  it('an exact name wins and triggers no broader search', async () => {
+    const { pool, log } = recordingPool((sql) =>
+      sql.includes('lower(m.name)') ? [MANDIS[2]] : [],
+    );
+    const out = await executeCopilotTool(
+      'resolve_entities',
+      { market_names: ['Aarah'] },
+      toolCtx(pool),
+    );
+    expect(/** @type {any} */ (out.modelPayload).markets).toEqual([MANDIS[2]]);
+    expect(/** @type {any} */ (out.modelPayload).market_candidates).toBeUndefined();
+    expect(log.filter((q) => q.sql.includes('LIMIT 5000'))).toHaveLength(0);
+  });
+
+  it('misspellings return no candidates (no fuzzy matching)', async () => {
+    const { pool } = recordingPool((sql) =>
+      sql.includes('lower(m.name)') ? [] : sql.includes('FROM markets m') ? MANDIS : [],
+    );
+    const out = await executeCopilotTool(
+      'resolve_entities',
+      { market_names: ['Ahmedabd'] },
+      toolCtx(pool),
+    );
+    expect(/** @type {any} */ (out.modelPayload).market_candidates ?? []).toEqual([]);
+  });
+
+  it('crop aliases map to the canonical crop through a parameterized exact lookup', async () => {
+    const { pool, log } = recordingPool((sql) =>
+      sql.includes('FROM commodities') ? [{ id: POTATO_ID, name: 'Potato' }] : [],
+    );
+    const out = await executeCopilotTool(
+      'resolve_entities',
+      { commodity_name: 'आलू' },
+      toolCtx(pool),
+    );
+    expect(/** @type {any} */ (out.modelPayload).commodity).toEqual({
+      id: POTATO_ID,
+      name: 'Potato',
+    });
+    expect(log.find((q) => q.sql.includes('FROM commodities'))?.params).toEqual(['potato']);
+  });
+});
+
+describe('describeSelectedContext (D3)', () => {
+  it("returns canonical names in the farmer's own order and ignores unknown ids", async () => {
+    const { pool } = recordingPool((sql) => {
+      if (sql.includes('FROM commodities')) return [{ id: POTATO_ID, name: 'Potato' }];
+      if (sql.includes('FROM states')) return [{ id: 's1', name: 'GUJARAT' }];
+      if (sql.includes('FROM markets m')) return [MANDIS[2], MANDIS[0]];
+      return [];
+    });
+    const out = await describeSelectedContext(pool, {
+      commodity_id: POTATO_ID,
+      state_id: 's1',
+      market_ids: ['m-a', 'missing', 'm-c'],
+    });
+    expect(out.commodity).toEqual({ id: POTATO_ID, name: 'Potato' });
+    expect(out.state).toEqual({ id: 's1', name: 'GUJARAT' });
+    expect(out.markets.map((m) => m.id)).toEqual(['m-a', 'm-c']);
+  });
+
+  it('is read-only (parameterized SELECTs only) and never throws', async () => {
+    const { pool, log } = recordingPool(() => []);
+    await describeSelectedContext(pool, {
+      commodity_id: POTATO_ID,
+      state_id: null,
+      market_ids: ['m-a'],
+    });
+    expect(log.every((q) => /^\s*SELECT/i.test(q.sql))).toBe(true);
+    const failing = /** @type {any} */ ({
+      connect: async () => {
+        throw new Error('db down');
+      },
+    });
+    await expect(
+      describeSelectedContext(failing, { commodity_id: POTATO_ID, state_id: null, market_ids: [] }),
+    ).resolves.toEqual({ commodity: null, state: null, markets: [] });
+    await expect(
+      describeSelectedContext(undefined, { commodity_id: null, state_id: null, market_ids: [] }),
+    ).resolves.toEqual({ commodity: null, state: null, markets: [] });
   });
 });

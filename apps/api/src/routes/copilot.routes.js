@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import {
+  buildAgronomyReferralResponse,
+  buildSelectionResultsResponse,
   buildComparisonResponse,
   buildEligibleMarketsResponse,
   buildForecastResponse,
@@ -15,7 +17,8 @@ import {
   resolveResponseLanguage,
 } from '../copilot/engine.js';
 import { DailyTokenBudget, runGroqCopilotTurn } from '../copilot/groqClient.js';
-import { executeCopilotTool } from '../copilot/tools.js';
+import { planContextPrefetch } from '../copilot/contextPrefetch.js';
+import { describeSelectedContext, executeCopilotTool } from '../copilot/tools.js';
 import {
   findForecastCommodity,
   getForecastObservations,
@@ -354,18 +357,35 @@ export function createCopilotRouter(pool, options = {}) {
       }
 
       if (copilotConfig.provider === 'groq') {
+        const toolContext = {
+          pool,
+          mlConfig,
+          ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          ...(requestId ? { requestId } : {}),
+          now,
+        };
+        // D3: tell the model the canonical NAMES of what the farmer selected, and run the verified read-only
+        // lookup for that selection ourselves, so the model never has to ask "which mandis?".
+        const selected = await describeSelectedContext(pool, input);
+        /** @type {Array<{ name: string, args: Record<string, unknown>, result: any }>} */
+        const preloaded = [];
+        if (pool) {
+          for (const step of planContextPrefetch(input)) {
+            try {
+              const result = await executeCopilotTool(step.name, step.args, toolContext);
+              // A "not found / unavailable" payload would only mislead the model.
+              if (result.facts.length > 0) preloaded.push({ ...step, result });
+            } catch {
+              /* the model can still call the tool itself */
+            }
+          }
+        }
         const groqResult = await runGroqCopilotTurn({
           config: copilotConfig,
           budget,
-          input: { ...input, today: now.toISOString().slice(0, 10) },
-          executeTool: (name, args) =>
-            executeCopilotTool(name, args, {
-              pool,
-              mlConfig,
-              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-              ...(requestId ? { requestId } : {}),
-              now,
-            }),
+          input: { ...input, today: now.toISOString().slice(0, 10), selected },
+          preloaded,
+          executeTool: (name, args) => executeCopilotTool(name, args, toolContext),
           fetchImpl: options.groqFetchImpl ?? options.fetchImpl ?? globalThis.fetch,
         });
 
@@ -380,7 +400,16 @@ export function createCopilotRouter(pool, options = {}) {
           ...(groqResult.detail ? { detail: groqResult.detail } : {}),
           ...(requestId ? { requestId } : {}),
         });
-        const fallback = await runDeterministic(input, intent, now, requestId, lang);
+        // A farming answer withheld by the safety guard gets an honest KVK referral, not the
+        // misleading "cannot answer general, weather or loan questions" text.
+        // When the server already fetched the verified data for the farmer's selection, present exactly that
+        // (language-independent; the rule-based classifier only understands English/romanised questions).
+        const fallback =
+          (groqResult.detail?.unsafe_agronomy?.length ?? 0) > 0
+            ? buildAgronomyReferralResponse(lang)
+            : preloaded.length > 0
+              ? buildSelectionResultsResponse(lang, preloaded)
+              : await runDeterministic(input, intent, now, requestId, lang);
         res.json({
           data: {
             ...fallback,

@@ -793,3 +793,333 @@ describe('runGroqCopilotTurn hardening', () => {
     expect(explicitSent[0].messages[0].content).toMatch(/Respond strictly in natural Marathi/i);
   });
 });
+
+describe('D3: selected mandi context reaches the model and is never asked for again', () => {
+  const POTATO_ID = '45aa0bb6-8f5a-472f-bddd-a44c3a2d74b6';
+  const AARAH = '59fd9495-1bb6-41e6-8a46-794690fb1012';
+  const AHMEDABAD = '279b4ec1-a97e-4660-8c0b-5296dac30ed6';
+  const selected = {
+    commodity: { id: POTATO_ID, name: 'Potato' },
+    state: null,
+    markets: [
+      { id: AHMEDABAD, name: 'Ahmedabad(Chimanbhai Patal Market Vasana)', state_name: 'GUJARAT' },
+      { id: AARAH, name: 'Aarah', state_name: 'BIHAR' },
+    ],
+  };
+  const baseInput = {
+    question: 'Compare the latest Potato prices between these two mandis.',
+    commodity_id: POTATO_ID,
+    state_id: null,
+    market_ids: [AHMEDABAD, AARAH],
+    language: /** @type {'en'} */ ('en'),
+    history: [],
+    today: '2026-12-24',
+    selected,
+  };
+  const card = {
+    kind: 'observed',
+    label: 'Aarah',
+    sublabel: 'BIHAR',
+    value: '₹1,100/qtl',
+    meta: '24 Dec 2026',
+  };
+  const compareResult = {
+    modelPayload: {
+      comparison: { price_spread_inr: 100 },
+      markets: [{ name: 'Aarah', latest_price: 1100 }],
+    },
+    facts: [card, { ...card, label: 'Ahmedabad', value: '₹1,200/qtl' }],
+    data_sources: [
+      { endpoint: '/api/v1/mandi-prices/compare', label: 'c', latest_date: '2026-12-24' },
+    ],
+    extra_disclosures: /** @type {string[]} */ ([]),
+    suggested_links: /** @type {any[]} */ ([]),
+    intentHint: 'compare_mandis',
+  };
+  const preloaded = [
+    {
+      name: 'compare_mandis',
+      args: { commodity_id: POTATO_ID, market_ids: [AHMEDABAD, AARAH] },
+      result: compareResult,
+    },
+  ];
+  const text = (content) =>
+    jsonRes(200, {
+      choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }],
+      usage: { total_tokens: 100 },
+    });
+  const go = (over) =>
+    runGroqCopilotTurn({
+      config: BASE_CONFIG,
+      budget: new DailyTokenBudget(100000),
+      input: baseInput,
+      executeTool: vi.fn(async () => compareResult),
+      ...over,
+    });
+
+  it('names the selected crop and mandis, with ids, and orders the model to use them', async () => {
+    const bodies = [];
+    await go({
+      preloaded,
+      fetchImpl: vi.fn(async (_u, init) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return text('Aarah is ₹1,100 and Ahmedabad is ₹1,200 per quintal on 24 Dec 2026.');
+      }),
+    });
+    const system = bodies[0].messages[0].content;
+    expect(system).toContain('Crop: Potato (commodity_id=45aa0bb6');
+    expect(system).toContain(
+      `Selected mandi 1: Ahmedabad(Chimanbhai Patal Market Vasana), GUJARAT (market_id=${AHMEDABAD})`,
+    );
+    expect(system).toContain(`Selected mandi 2: Aarah, BIHAR (market_id=${AARAH})`);
+    expect(system).toMatch(/Never ask which mandi or which crop when it is listed here/);
+    expect(system).toMatch(/do NOT ask the farmer to repeat it/);
+    expect(system).toMatch(/ALREADY fetched/);
+  });
+
+  it('without a selection the prompt says so and does not claim anything was fetched', async () => {
+    const bodies = [];
+    await go({
+      input: { ...baseInput, commodity_id: null, market_ids: [], selected: undefined },
+      fetchImpl: vi.fn(async (_u, init) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return text('Please choose a mandi.');
+      }),
+    });
+    const system = bodies[0].messages[0].content;
+    expect(system).toContain('Selected context: none');
+    expect(system).not.toMatch(/ALREADY fetched/);
+  });
+
+  it('injects server-fetched results as an ordinary tool call + result before the model answers (one Groq call)', async () => {
+    const bodies = [];
+    const fetchImpl = vi.fn(async (_u, init) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return text('Aarah is ₹1,100 and Ahmedabad is ₹1,200 per quintal on 24 Dec 2026.');
+    });
+    const out = await go({ preloaded, fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const roles = bodies[0].messages.map((m) => m.role);
+    expect(roles).toEqual(['system', 'user', 'assistant', 'tool']);
+    const assistant = bodies[0].messages[2];
+    expect(assistant.tool_calls[0].function.name).toBe('compare_mandis');
+    expect(JSON.parse(assistant.tool_calls[0].function.arguments)).toEqual({
+      commodity_id: POTATO_ID,
+      market_ids: [AHMEDABAD, AARAH],
+    });
+    expect(bodies[0].messages[3].tool_call_id).toBe(assistant.tool_calls[0].id);
+    expect(out.ok).toBe(true);
+    expect(out.data?.facts.map((f) => f.value)).toEqual(['₹1,100/qtl', '₹1,200/qtl']);
+    expect(out.data?.mode).toBe('groq_tool_grounded');
+  });
+
+  it('numeric grounding still applies to prefetched data (an invented price is rejected)', async () => {
+    const out = await go({
+      preloaded,
+      fetchImpl: vi.fn(async () => text('Aarah is ₹1,900 per quintal.')),
+    });
+    expect(out.ok).toBe(false);
+    expect(out.reason).toBe('ungrounded_answer');
+  });
+
+  it('M17.9 reproduction: a model that asks "which two mandis?" is rejected even though the selection was supplied', async () => {
+    for (const lazy of [
+      'Sure! Could you tell me the names of the two mandis you want to compare for potato prices?',
+      'Sure! To compare the latest potato prices, I need the names (or IDs) of the two mandis you want to compare.',
+    ]) {
+      const out = await go({ preloaded, fetchImpl: vi.fn(async () => text(lazy)) });
+      expect(out.ok).toBe(false);
+      expect(out.reason).toBe('asked_for_supplied_context');
+    }
+  });
+
+  it('M17.9 reproduction (Hindi/Marathi): asking for the mandi or its UUID is rejected', async () => {
+    const hi = await go({
+      input: { ...baseInput, language: 'hi', market_ids: [AARAH] },
+      preloaded,
+      fetchImpl: vi.fn(async () =>
+        text(
+          'आरा मंडी के ताज़ा भाव के लिए हमें उस मंडी का पहचान-कोड (UUID) चाहिए। क्या आप बता सकते हैं?',
+        ),
+      ),
+    });
+    expect(hi.reason).toBe('asked_for_supplied_context');
+    const mr = await go({
+      input: { ...baseInput, language: 'mr', market_ids: [AARAH] },
+      preloaded,
+      fetchImpl: vi.fn(async () => text('कृपया सांगा, तुम्हाला कोणत्या मंडीचा भाव हवा आहे?')),
+    });
+    expect(mr.reason).toBe('asked_for_supplied_context');
+  });
+
+  it('a model that re-calls the same tool does not duplicate the verified cards', async () => {
+    let n = 0;
+    const fetchImpl = vi.fn(async () =>
+      ++n === 1
+        ? jsonRes(200, {
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: '',
+                  tool_calls: [
+                    {
+                      id: 'again',
+                      type: 'function',
+                      function: {
+                        name: 'compare_mandis',
+                        arguments: JSON.stringify({
+                          commodity_id: POTATO_ID,
+                          market_ids: [AHMEDABAD, AARAH],
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+            usage: { total_tokens: 100 },
+          })
+        : text('Aarah is ₹1,100 and Ahmedabad is ₹1,200 per quintal on 24 Dec 2026.'),
+    );
+    const out = await go({ preloaded, fetchImpl });
+    expect(out.ok).toBe(true);
+    expect(out.data?.facts).toHaveLength(2);
+  });
+
+  it('Phase 2C regression: a cooperative model that issues its own tool calls still works (8 scenarios)', async () => {
+    const scenarios = [
+      [
+        'A compare EN',
+        'Compare the latest Potato prices between these two mandis.',
+        'compare_mandis',
+        'Aarah is ₹1,100 and Ahmedabad ₹1,200 per quintal on 24 Dec 2026.',
+      ],
+      [
+        'R1 latest EN',
+        'What is the latest Potato price at Aarah?',
+        'get_latest_mandi_price',
+        'Aarah: ₹1,100 per quintal, report date 24 Dec 2026.',
+      ],
+      [
+        'R2 latest HI',
+        'आरा मंडी में आलू का ताज़ा भाव क्या है?',
+        'get_latest_mandi_price',
+        'आरा मंडी में 24 दिसंबर 2026 को आलू का भाव ₹1,100 प्रति क्विंटल रहा।',
+      ],
+      [
+        'R3 latest MR',
+        'आरा मंडीत बटाट्याचा ताजा भाव किती?',
+        'get_latest_mandi_price',
+        'आरा मंडीत 24 डिसेंबर 2026 रोजी भाव ₹1,100 प्रति क्विंटल आहे.',
+      ],
+      [
+        'R4 follow-up',
+        'How old is that report?',
+        'get_latest_mandi_price',
+        'The latest report is dated 24 Dec 2026, which is 0 days old today.',
+      ],
+      [
+        'R5 window',
+        'What was the median price over the last week?',
+        'get_mandi_summary',
+        'The median over 2026-12-17 to 2026-12-24 was ₹1,100 per quintal.',
+      ],
+      [
+        'R6 forecast Onion',
+        'What is the AI forecast for Onion at Durg?',
+        'get_mandi_forecast',
+        'The forecast for 24 Dec 2026 cutoff is ₹1,100 per quintal, 80% band ₹1,000 to ₹1,200.',
+      ],
+      [
+        'R6 forecast Wheat',
+        'What is the AI forecast for Wheat at Dehgam?',
+        'get_mandi_forecast',
+        'Wheat forecast ₹1,100 per quintal, 80% band ₹1,000 to ₹1,200, cutoff 24 Dec 2026.',
+      ],
+    ];
+    for (const [label, question, tool, answer] of scenarios) {
+      let n = 0;
+      const result = {
+        modelPayload: {
+          value: 1100,
+          low: 1000,
+          high: 1200,
+          date: '2026-12-24',
+          from: '2026-12-17',
+          age: 0,
+        },
+        facts: [card],
+        data_sources: [{ endpoint: '/x', label: 'x', latest_date: '2026-12-24' }],
+        extra_disclosures: [],
+        suggested_links: [],
+        intentHint: 'freshness_summary',
+      };
+      const out = await runGroqCopilotTurn({
+        config: BASE_CONFIG,
+        budget: new DailyTokenBudget(100000),
+        input: { ...baseInput, question, selected: undefined },
+        executeTool: vi.fn(async () => result),
+        fetchImpl: vi.fn(async () =>
+          ++n === 1
+            ? jsonRes(200, {
+                choices: [
+                  {
+                    message: {
+                      role: 'assistant',
+                      content: '',
+                      tool_calls: [
+                        { id: 't', type: 'function', function: { name: tool, arguments: '{}' } },
+                      ],
+                    },
+                  },
+                ],
+                usage: { total_tokens: 100 },
+              })
+            : text(answer),
+        ),
+      });
+      expect(out.ok, label + ': ' + out.reason).toBe(true);
+      expect(out.data?.provider, label).toBe('groq');
+      expect(out.data?.facts.length, label).toBeGreaterThan(0);
+    }
+  });
+
+  it('tells the model to copy dates exactly (live M17.10 sample wrote 2024 instead of 2026 and was rejected)', async () => {
+    const bodies = [];
+    await go({
+      fetchImpl: vi.fn(async (_u, init) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return text('Please choose a mandi.');
+      }),
+    });
+    expect(bodies[0].messages[0].content).toMatch(
+      /Copy every date exactly as written in the tool results, including the year/,
+    );
+  });
+
+  it('a wrong year in an otherwise correct answer is rejected, not displayed', async () => {
+    const out = await go({
+      preloaded,
+      fetchImpl: vi.fn(async () =>
+        text('Aarah is ₹1,100 and Ahmedabad is ₹1,200 per quintal (observed on 2024-12-24).'),
+      ),
+    });
+    expect(out.ok).toBe(false);
+    expect(out.reason).toBe('ungrounded_answer');
+    expect(out.detail?.ungrounded_numbers).toContain(2024);
+  });
+
+  it('adds the no-fixed-temperature rule to the prompt (M17.9 observation)', async () => {
+    const bodies = [];
+    await go({
+      fetchImpl: vi.fn(async (_u, init) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return text('Please keep potatoes cool, dark and ventilated.');
+      }),
+    });
+    expect(bodies[0].messages[0].content).toMatch(
+      /Do NOT state specific temperatures, humidity percentages, numbers of days or weeks/,
+    );
+  });
+});

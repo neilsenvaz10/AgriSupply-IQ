@@ -14,6 +14,7 @@ import {
 import { readOnly, rows } from '../market/db.js';
 import * as marketRepo from '../market/repository.js';
 import { requestMandiModalForecast } from '../services/intelligenceForecast.js';
+import { matchAllWords, resolveCropAlias } from './nameMatching.js';
 
 /**
  * Strict read-only allow-listed tool registry for Groq Cloud tool calling (Milestone 16 Phase 2A).
@@ -163,6 +164,61 @@ export const COPILOT_TOOLS = Object.freeze([
   },
 ]);
 
+/**
+ * Canonical names for the crop / state / mandis the farmer selected in the context panel, so the model can be
+ * told "the selected mandis are Aarah, BIHAR and ...", not just opaque UUIDs. Fixed parameterized read-only
+ * queries; unknown ids are simply left out. Never throws (an unavailable database yields no names).
+ *
+ * @param {import('../database/pool.js').PoolLike | undefined} pool
+ * @param {{ commodity_id: string | null, state_id: string | null, market_ids: string[] }} input
+ * @returns {Promise<{
+ *   commodity: { id: string, name: string } | null,
+ *   state: { id: string, name: string } | null,
+ *   markets: Array<{ id: string, name: string, state_name: string }>,
+ * }>}
+ */
+export async function describeSelectedContext(pool, input) {
+  const empty = { commodity: null, state: null, markets: [] };
+  if (!pool) return empty;
+  try {
+    return await readOnly(pool, async (c) => {
+      let commodity = null;
+      if (input.commodity_id) {
+        const r = await rows(c, `SELECT id, name FROM commodities WHERE id = $1::uuid`, [
+          input.commodity_id,
+        ]);
+        commodity = r[0] ? { id: r[0].id, name: r[0].name } : null;
+      }
+      let state = null;
+      if (input.state_id) {
+        const r = await rows(c, `SELECT id, name FROM states WHERE id = $1::uuid`, [
+          input.state_id,
+        ]);
+        state = r[0] ? { id: r[0].id, name: r[0].name } : null;
+      }
+      let markets = [];
+      if (input.market_ids.length > 0) {
+        const r = await rows(
+          c,
+          `SELECT m.id, m.name, s.name AS state_name
+             FROM markets m JOIN states s ON s.id = m.state_id
+            WHERE m.id = ANY($1::uuid[])`,
+          [input.market_ids],
+        );
+        const byId = new Map(r.map((m) => [m.id, m]));
+        // Keep the farmer's own order; ignore ids that do not exist.
+        markets = input.market_ids
+          .map((id) => byId.get(id))
+          .filter(Boolean)
+          .map((m) => ({ id: m.id, name: m.name, state_name: m.state_name }));
+      }
+      return { commodity, state, markets };
+    });
+  } catch {
+    return empty;
+  }
+}
+
 /** Labels summary cards distinctly for single-day vs multi-day window medians (never as "latest day" for a window). */
 export function windowLabelled(facts, summary) {
   const from = summary?.first_observed_date;
@@ -228,10 +284,12 @@ export async function executeCopilotTool(name, rawArgs, ctx) {
   if (name === 'resolve_entities') {
     checkAllowedKeys(args, ['commodity_name', 'state_name', 'market_names']);
     const out = await readOnly(ctx.pool, async (c) => {
-      /** @type {{ commodity: any, state: any, markets: any[] }} */
+      /** @type {{ commodity: any, state: any, markets: any[], market_candidates?: any[] }} */
       const resolved = { commodity: null, state: null, markets: [] };
       if (typeof args['commodity_name'] === 'string' && args['commodity_name'].trim()) {
-        const wanted = args['commodity_name'].trim().slice(0, 80).toLowerCase();
+        // Fixed alias table only (e.g. "aloo", "आलू" -> Potato); otherwise the exact typed name.
+        const typed = args['commodity_name'].trim().slice(0, 80);
+        const wanted = (resolveCropAlias(typed) ?? typed).toLowerCase();
         const hit = await rows(
           c,
           `SELECT id, name FROM commodities WHERE lower(name) = $1 LIMIT 1`,
@@ -261,6 +319,35 @@ export async function executeCopilotTool(name, rawArgs, ctx) {
               LIMIT 10`,
             [names],
           );
+          // For names with no exact match, offer candidates whose name contains every typed word. These are
+          // suggestions only: several distinct mandis are never merged or auto-selected.
+          const exact = new Set(resolved.markets.map((m) => String(m.name).toLowerCase()));
+          const unmatched = names.filter((n) => !exact.has(n));
+          if (unmatched.length > 0) {
+            const all = await rows(
+              c,
+              `SELECT m.id, m.name, s.name AS state_name
+                 FROM markets m JOIN states s ON s.id = m.state_id
+                ORDER BY m.name ASC
+                LIMIT 5000`,
+              [],
+            );
+            resolved.market_candidates = unmatched
+              .map((query) => {
+                const candidates = matchAllWords(query, all);
+                return {
+                  query,
+                  ambiguous: candidates.length > 1,
+                  match: 'contains_all_words',
+                  candidates: candidates.map((m) => ({
+                    id: m.id,
+                    name: m.name,
+                    state_name: m.state_name,
+                  })),
+                };
+              })
+              .filter((q) => q.candidates.length > 0);
+          }
         }
       }
       return resolved;

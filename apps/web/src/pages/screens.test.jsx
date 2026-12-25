@@ -197,11 +197,11 @@ describe('unavailable actions do not pretend to succeed', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps Voice input disabled in the AI Copilot and Send disabled when input is empty', async () => {
+  it('keeps Send disabled when input is empty and exposes sign-in-gated Voice input in AI Copilot', async () => {
     renderApp('/assistant');
     const send = await screen.findByRole('button', { name: /send question/i });
     expect(send).toBeDisabled();
-    expect(screen.getByRole('button', { name: /voice input \(not available\)/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /start voice input/i })).toBeEnabled();
     expect(screen.queryByText(/recommend|best mandi is|you should/i)).not.toBeInTheDocument();
   });
 });

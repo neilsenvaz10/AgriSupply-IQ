@@ -43,6 +43,7 @@ export function createRateLimiters(config, logger) {
       authFailures: NOOP,
       profileRead: NOOP,
       profileWrite: NOOP,
+      voice: NOOP,
     };
   }
   /** One warning per limiter per window: an attack must not also flood the log. */
@@ -103,5 +104,6 @@ export function createRateLimiters(config, logger) {
     }),
     profileRead: limiter('profile-read', settings.profileRead, { keyGenerator: byFarmer }),
     profileWrite: limiter('profile-write', settings.profileWrite, { keyGenerator: byFarmer }),
+    voice: limiter('voice', settings.profileWrite, { keyGenerator: byFarmer }),
   };
 }

@@ -35,6 +35,8 @@
  * @property {string | null} internalHealthToken Shared token required to access `/ready` and
  *   `/health/dependencies` (required when `NODE_ENV=production`). Never log or echo this value.
  * @property {CopilotConfig} copilot Server-side AI Copilot provider configuration (deterministic by default).
+ * @property {string | null} sarvamApiKey Server-side Sarvam AI subscription key (Milestone 17), or null when voice
+ *   services are not configured. Never log, echo, or expose to the browser.
  * @property {number} requestTimeoutMs
  * @property {string} bodyLimit JSON / urlencoded body size limit.
  * @property {LogLevel} logLevel
@@ -376,6 +378,7 @@ export function loadConfig(env = process.env) {
     groqReasoningEffort,
     groqDailyTokenBudget: readInt(env, 'GROQ_DAILY_TOKEN_BUDGET', 150000, 1000, 10000000, issues),
   };
+  const sarvamApiKey = read(env, 'SARVAM_API_KEY') ?? null;
   // Logging
   const rawLevel = read(env, 'LOG_LEVEL') ?? (nodeEnv === 'test' ? 'silent' : 'info');
   /** @type {LogLevel} */
@@ -400,6 +403,7 @@ export function loadConfig(env = process.env) {
     firebaseProjectId,
     internalHealthToken,
     copilot,
+    sarvamApiKey,
     requestTimeoutMs,
     bodyLimit: '100kb',
     logLevel,

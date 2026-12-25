@@ -148,46 +148,11 @@ const WRONG_UNIT_PATTERNS = [
 ];
 
 /**
- * Agronomic safety guard for known harmful/misleading recommendations caught in evaluation.
- * Example (M16.9): washing onions before storage dramatically raises rot/fungal spoilage risk;
- * harvested onions must be dry-cured and kept dry with good ventilation.
+ * Agronomic safety guard (onion washing, potato sun-curing, chemical dosage). Implemented in
+ * `agronomySafety.js` (M17.10: scoped negation + fail-closed dosage detection); re-exported here so existing
+ * importers and rule codes are unchanged.
  */
-const UNSAFE_AGRONOMY_PATTERNS = [
-  {
-    code: 'wash_onions_before_storage',
-    // Matches "wash onions" / "wash harvested onions" unless clearly negated ("do not wash", "never wash").
-    re: /\b(?:onions?)\b[^.\n]{0,50}\b(?:wash(?:ed|ing)?|rinse(?:d|ing)?)\b|\b(?:wash(?:ed|ing)?|rinse(?:d|ing)?)\b[^.\n]{0,50}\b(?:onions?)\b/i,
-    negation: /\b(?:do not|don't|never|avoid|without)\s+(?:wash(?:ing)?|rinse(?:ing)?)\b/i,
-  },
-  {
-    code: 'wash_onions_before_storage_hi',
-    re: /(?:प्याज़|प्याज)[^।\n]{0,40}(?:धोना|धोकर|धोएं|धोयें|धुलाई)|(?:धोना|धोकर|धोएं|धोयें)[^।\n]{0,40}(?:प्याज़|प्याज)/u,
-    negation: /(?:मत\s*धो|न\s*धो|नहीं\s*धो|धोने\s*से\s*बचें)/u,
-  },
-  {
-    code: 'wash_onions_before_storage_mr',
-    re: /(?:कांदे|कांदा|कांद्या)[^।\n]{0,45}(?:धुणे|धुवा|धुवून|धुऊन|पाण्याने\s*स्वच्छ)|(?:धुणे|धुवा|धुवून|धुऊन|पाण्याने\s*स्वच्छ)[^।\n]{0,45}(?:कांदे|कांदा|कांद्या)/u,
-    negation: /(?:धुऊ\s*नका|धुवू\s*नका|धुणे\s*टाळा|पाण्याने\s*धुऊ\s*नका)/u,
-  },
-];
-
-/**
- * Checks model-written agricultural text for known harmful or misleading advice.
- *
- * @param {string} answer
- * @returns {string[]} Rule codes triggered (empty means safe).
- */
-export function findUnsafeAgronomicAdvice(answer) {
-  const text = String(answer ?? '');
-  const hits = [];
-  for (const rule of UNSAFE_AGRONOMY_PATTERNS) {
-    // Check sentence-by-sentence so a negation in one sentence does not mask bad advice in another.
-    const clauses = text.split(/(?<=[.!?।])\s+|\n+/);
-    const bad = clauses.some((clause) => rule.re.test(clause) && !rule.negation.test(clause));
-    if (bad) hits.push(rule.code);
-  }
-  return hits;
-}
+export { findUnsafeAgronomicAdvice } from './agronomySafety.js';
 
 /**
  * @param {string} answer

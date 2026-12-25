@@ -135,3 +135,101 @@ describe('findUnsafeAgronomicAdvice (onion storage dry-curing safety)', () => {
     );
   });
 });
+
+describe('findUnsafeAgronomicAdvice (potato storage & chemical dosage safety)', () => {
+  it('blocks direct or light sunlight potato curing advice in EN, HI, and MR', () => {
+    expect(findUnsafeAgronomicAdvice('Dry harvested potatoes in light sunlight.')).toContain(
+      'sunlight_potato_curing',
+    );
+    expect(
+      findUnsafeAgronomicAdvice('खुदाई के तुरंत बाद आलू को हल्की धूप में 2-3 दिन तक सुखाएँ।'),
+    ).toContain('sunlight_potato_curing_hi');
+    expect(findUnsafeAgronomicAdvice('बटाटे उन्हात वाळवून साठवा.')).toContain(
+      'sunlight_potato_curing_mr',
+    );
+    // A negation in sentence 1 must not mask unsafe advice in sentence 2.
+    expect(
+      findUnsafeAgronomicAdvice('Avoid sunlight in storage. Leave potatoes in the sun to cure.'),
+    ).toContain('sunlight_potato_curing');
+  });
+
+  it('allows shade-curing potato advice and explicit greening/glycoalkaloid warnings', () => {
+    expect(
+      findUnsafeAgronomicAdvice(
+        'Do not leave potatoes in direct sunlight because light causes greening and glycoalkaloids. Keep tubers shaded, cool, and well-ventilated.',
+      ),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice('आलू को धूप से दूर रखें और छायेदार हवादार जगह पर भंडारण करें।'),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice(
+        'आलू को धूप में सुखाना नहीं चाहिए क्योंकि इससे हरे पड़ जाते हैं और सोलानिन बढ़ता है।',
+      ),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice('No, you should not dry potatoes in the sun before storing.'),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice('बटाटे थेट उन्हात ठेवू नका; सावलीत हवेशीर जागी ठेवा.'),
+    ).toEqual([]);
+    // Sneaky unsafe claim mentioning "नहीं" in an unrelated clause must still be blocked.
+    expect(
+      findUnsafeAgronomicAdvice('हल्की धूप में आलू को सुखाएँ, इससे नुकसान नहीं होता।'),
+    ).toContain('sunlight_potato_curing_hi');
+  });
+
+  it('blocks unsafe Hinglish/mixed potato sunlight advice while allowing clear warnings', () => {
+    // Unsafe Hinglish & mixed recommendations must be blocked.
+    expect(
+      findUnsafeAgronomicAdvice('Aaloo store karne se pehle halki dhoop me sukhana chahiye.'),
+    ).toContain('sunlight_potato_curing_hinglish');
+    expect(
+      findUnsafeAgronomicAdvice('Aloo ko 2-3 din dhoop mein rakhna achha hota hai.'),
+    ).toContain('sunlight_potato_curing_hinglish');
+    // Unrelated negations must NOT bypass the guard.
+    expect(
+      findUnsafeAgronomicAdvice('Aloo ko dhoop me sukhaiye, isse nuksan nahi hota.'),
+    ).toContain('sunlight_potato_curing_hinglish');
+    expect(
+      findUnsafeAgronomicAdvice('Avoid moisture in storage, dry aloo in light sunlight.'),
+    ).toEqual(expect.arrayContaining(['sunlight_potato_curing_hinglish']));
+    expect(
+      findUnsafeAgronomicAdvice('Avoid moisture in storage, leave potatoes in direct sunlight.'),
+    ).toContain('sunlight_potato_curing');
+    // Safe Hinglish, English, and mixed warnings must pass.
+    expect(
+      findUnsafeAgronomicAdvice(
+        'Nahi, aaloo ko store karne se pehle dhoop me nahi sukhana chahiye.',
+      ),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice('Aloo ko dhoop se door rakhein aur chhaya me store karein.'),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice(
+        'Aaloo ko dhoop me mat rakho, warna hare ho jayenge aur solanine banega.',
+      ),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice('No, harvested potatoes ko sunlight mein dry nahi karna chahiye.'),
+    ).toEqual([]);
+    expect(
+      findUnsafeAgronomicAdvice('Potatoes should be kept in the shade, not in the sun.'),
+    ).toEqual([]);
+  });
+
+  it('blocks prescriptive unverified pesticide/fungicide dosage claims while allowing KVK guidance', () => {
+    expect(
+      findUnsafeAgronomicAdvice('Spray 50 ml fungicide per liter of water on stored potatoes.'),
+    ).toContain('unverified_chemical_dosage');
+    expect(findUnsafeAgronomicAdvice('कीटनाशक 25 मिली प्रति पंप छिड़कें।')).toContain(
+      'unverified_chemical_dosage_devanagari',
+    );
+    expect(
+      findUnsafeAgronomicAdvice(
+        'Consult your local KVK or agricultural extension officer before applying any fungicide or chemical treatment.',
+      ),
+    ).toEqual([]);
+  });
+});

@@ -277,4 +277,12 @@ describe('rate limits and proxy trust (Milestone 13.3)', () => {
     );
     expect(issuesFor({ GROQ_MAX_TOOL_ROUNDS: '5' }).join(' ')).toMatch(/GROQ_MAX_TOOL_ROUNDS/);
   });
+
+  it('treats SARVAM_API_KEY as an optional server-side secret', () => {
+    expect(loadConfig({}).sarvamApiKey).toBeNull();
+    expect(loadConfig({ SARVAM_API_KEY: '   ' }).sarvamApiKey).toBeNull();
+    expect(loadConfig({ SARVAM_API_KEY: ' test-placeholder ' }).sarvamApiKey).toBe(
+      'test-placeholder',
+    );
+  });
 });

@@ -68,7 +68,7 @@ export function AppShell() {
               aria-label="Open menu"
               aria-haspopup="dialog"
               aria-expanded={menuOpen}
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-on-surface md:hidden ${focusRing}`}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-on-surface md:hidden ${focusRing}`}
             >
               <MaterialIcon name="menu" />
             </button>
@@ -77,7 +77,7 @@ export function AppShell() {
               className={`flex min-w-0 items-center gap-space-sm rounded-xl ${focusRing}`}
             >
               <span
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-container text-on-primary"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-container text-on-primary"
                 aria-hidden="true"
               >
                 <MaterialIcon name="eco" className="text-[24px]" />
@@ -130,14 +130,14 @@ export function AppShell() {
               disabled
               title="Notifications are not available yet"
               aria-label="Notifications (not available yet)"
-              className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-full text-outline"
+              className="flex h-11 w-11 cursor-not-allowed items-center justify-center rounded-full text-outline"
             >
               <MaterialIcon name="notifications" />
             </button>
             <Link
               to="/profile"
               aria-label="Profile and preferences"
-              className={`flex h-10 w-10 items-center justify-center rounded-full bg-primary-fixed text-on-primary-fixed ${focusRing}`}
+              className={`flex h-11 w-11 items-center justify-center rounded-full bg-primary-fixed text-on-primary-fixed ${focusRing}`}
             >
               <MaterialIcon name="person" />
             </Link>

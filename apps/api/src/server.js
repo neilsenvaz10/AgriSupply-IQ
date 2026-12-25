@@ -42,6 +42,7 @@ async function main() {
       // Provider name and key PRESENCE only; the key itself is never logged.
       copilotProvider: config.copilot.provider,
       groqKeyConfigured: config.copilot.groqApiKey !== null,
+      sarvamKeyConfigured: config.sarvamApiKey !== null,
     });
     if (config.copilot.provider === 'groq' && config.copilot.groqApiKey === null) {
       logger.warn('COPILOT_PROVIDER=groq but GROQ_API_KEY is empty; using deterministic fallback');

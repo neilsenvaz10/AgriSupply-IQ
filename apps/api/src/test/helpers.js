@@ -46,6 +46,7 @@ export function testConfig(overrides = {}) {
       groqReasoningEffort: 'low',
       groqDailyTokenBudget: 150000,
     },
+    sarvamApiKey: null,
     requestTimeoutMs: 15000,
     bodyLimit: '100kb',
     logLevel: 'silent',

@@ -20,6 +20,15 @@ import {
   askCopilot,
   buildCopilotHistory,
 } from '../services/agri/copilot';
+import {
+  MAX_VOICE_AUDIO_BYTES,
+  MAX_VOICE_DURATION_SEC,
+  VOICE_LANGUAGE_LABELS,
+  detectSpeechLanguage,
+  pickRecordingMimeType,
+  synthesizeVoice,
+  transcribeVoice,
+} from '../services/agri/voice';
 
 /** Suggested questions per reply language; the keys let follow-ups pick relevant ones. */
 const PROMPT_TEXT = {
@@ -235,12 +244,58 @@ function describeCopilotError(error) {
   return 'Could not reach the grounded assistant right now. Please retry.';
 }
 
+/** @param {unknown} error */
+function describeVoiceError(error, kind) {
+  if (error instanceof ApiError) {
+    if (error.status === 401) {
+      return 'Please sign in again to use voice features.';
+    }
+    if (error.status === 413) {
+      return 'The recording is too large (max 1.5 MB). Please record a shorter message.';
+    }
+    if (error.status === 415) {
+      return 'This browser audio format is not supported. Please try typing or Chrome/Brave.';
+    }
+    if (error.status === 429) {
+      return 'Too many voice requests. Please wait a moment and try again.';
+    }
+    if (error.status === 503) {
+      return 'Sarvam voice service is currently unavailable. You can continue by typing.';
+    }
+    if (error.kind === 'timeout') {
+      return kind === 'stt'
+        ? 'Transcription took too long. Please try again.'
+        : 'Audio playback took too long to load. Please retry.';
+    }
+    if (error.status === 400) {
+      return kind === 'stt'
+        ? 'The recording could not be understood. Please speak clearly and try again.'
+        : 'This reply could not be converted to audio.';
+    }
+  }
+  return kind === 'stt'
+    ? 'Could not transcribe your voice right now. You can type your question instead.'
+    : 'Could not play audio for this answer right now.';
+}
+
+/** @param {number} seconds */
+function formatTimer(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+function nowMs() {
+  return Date.now();
+}
+
 /**
  * AI Copilot — conversational market assistant grounded in verified FASALYTICS data.
  * Answers come from Groq (when the server enables it), or from the deterministic engine.
- * Chat history lives in this component's memory only: it is cleared by "Clear chat", sign-out and
- * account switch (the parent remounts this component), and is never stored anywhere.
- * Keeps PreviewBadge and disabled voice control until full release verification passes.
+ * Voice input (Sarvam Saaras v4) and listen playback (Sarvam Bulbul v4 Flash) require sign-in.
+ * Chat history and temporary audio URLs live in memory only: cleared by "Clear chat", sign-out,
+ * account switch (the parent remounts this component), and page navigation.
  */
 export function AssistantPage() {
   useDocumentTitle('AI Copilot');
@@ -250,6 +305,7 @@ export function AssistantPage() {
 
 function AssistantPageInner() {
   const client = useApiClient();
+  const { status: authStatus, service: authService } = useAuth();
   const profileQuery = useOptionalProfile();
   const profile = profileQuery.status === 'ready' ? profileQuery.profile : null;
 
@@ -274,8 +330,123 @@ function AssistantPageInner() {
   const msgSeq = useRef(0);
   const abortRef = useRef(/** @type {AbortController | null} */ (null));
 
-  // Cancel any in-flight answer when leaving the page.
-  useEffect(() => () => abortRef.current?.abort(), []);
+  // Voice STT state (in-memory only; never auto-submits recognized speech).
+  const [sttPhase, setSttPhase] = useState(
+    /** @type {'idle' | 'recording' | 'transcribing' | 'preview'} */ ('idle'),
+  );
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [transcriptDraft, setTranscriptDraft] = useState('');
+  const [detectedVoiceLang, setDetectedVoiceLang] = useState(/** @type {string | null} */ (null));
+  const [voiceError, setVoiceError] = useState('');
+  const [voiceNeedsAuth, setVoiceNeedsAuth] = useState(false);
+  const recorderRef = useRef(/** @type {MediaRecorder | null} */ (null));
+  const streamRef = useRef(/** @type {MediaStream | null} */ (null));
+  const chunksRef = useRef(/** @type {Blob[]} */ ([]));
+  const recordTimerRef = useRef(/** @type {ReturnType<typeof setInterval> | null} */ (null));
+  const recordStartedRef = useRef(0);
+  const recordCancelledRef = useRef(false);
+  const sttAbortRef = useRef(/** @type {AbortController | null} */ (null));
+
+  // Voice TTS state (only one audio clip plays at a time; object URLs revoked on cleanup).
+  const [ttsState, setTtsState] = useState(
+    /** @type {{ msgId: string, status: 'loading' | 'playing' | 'paused' } | null} */ (null),
+  );
+  const [ttsError, setTtsError] = useState(
+    /** @type {{ msgId: string, message: string } | null} */ (null),
+  );
+  const audioRef = useRef(/** @type {HTMLAudioElement | null} */ (null));
+  const ttsAbortRef = useRef(/** @type {AbortController | null} */ (null));
+  const audioCacheRef = useRef(/** @type {Map<string, string>} */ (new Map()));
+
+  const stopRecordTimer = () => {
+    if (recordTimerRef.current !== null) {
+      clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+  };
+
+  const releaseMicStream = () => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // ignore
+        }
+      }
+      streamRef.current = null;
+    }
+  };
+
+  const stopRecordingHardware = (cancel) => {
+    recordCancelledRef.current = cancel;
+    stopRecordTimer();
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        releaseMicStream();
+      }
+    } else {
+      releaseMicStream();
+    }
+    recorderRef.current = null;
+  };
+
+  const stopTtsPlayback = () => {
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      audioRef.current = null;
+    }
+    setTtsState(null);
+  };
+
+  const revokeAllAudioUrls = () => {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      for (const url of audioCacheRef.current.values()) {
+        URL.revokeObjectURL(url);
+      }
+    }
+    audioCacheRef.current.clear();
+  };
+
+  // Cancel any in-flight answer, recording, STT upload, and audio playback when leaving the page.
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      sttAbortRef.current?.abort();
+      recordCancelledRef.current = true;
+      stopRecordTimer();
+      const rec = recorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      releaseMicStream();
+      ttsAbortRef.current?.abort();
+      if (audioRef.current) {
+        try {
+          audioRef.current.pause();
+        } catch {
+          // ignore
+        }
+        audioRef.current = null;
+      }
+      revokeAllAudioUrls();
+    },
+    [],
+  );
 
   const mandiCommodities = useMemo(
     () =>
@@ -333,10 +504,315 @@ function AssistantPageInner() {
   const clearChat = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    sttAbortRef.current?.abort();
+    sttAbortRef.current = null;
+    stopRecordingHardware(true);
+    stopTtsPlayback();
+    revokeAllAudioUrls();
+    setSttPhase('idle');
+    setTranscriptDraft('');
+    setDetectedVoiceLang(null);
+    setVoiceError('');
+    setVoiceNeedsAuth(false);
+    setTtsError(null);
     setPending(false);
     setMessages([]);
     setErrorMsg('');
     setLastFailed(null);
+  };
+
+  const requireVoiceToken = async () => {
+    if (authStatus !== 'signed-in' || !authService) {
+      setVoiceNeedsAuth(true);
+      setVoiceError('Sign in with your phone number to use voice input and listening.');
+      return null;
+    }
+    setVoiceNeedsAuth(false);
+    try {
+      return await authService.getIdToken();
+    } catch {
+      setVoiceNeedsAuth(true);
+      setVoiceError('Your session expired. Please sign in again to use voice features.');
+      return null;
+    }
+  };
+
+  const uploadRecording = async (blob, durationSec) => {
+    if (!blob || blob.size === 0) {
+      setVoiceError('No audio was captured. Please try speaking again.');
+      setSttPhase('idle');
+      return;
+    }
+    if (blob.size > MAX_VOICE_AUDIO_BYTES) {
+      setVoiceError('The recording is too large (max 1.5 MB). Please record a shorter message.');
+      setSttPhase('idle');
+      return;
+    }
+    const token = await requireVoiceToken();
+    if (!token) {
+      setSttPhase('idle');
+      return;
+    }
+    setVoiceError('');
+    setSttPhase('transcribing');
+    const controller = new AbortController();
+    sttAbortRef.current = controller;
+    try {
+      const result = await transcribeVoice(client, {
+        blob,
+        language,
+        durationSec,
+        token,
+        signal: controller.signal,
+      });
+      if (sttAbortRef.current !== controller) return;
+      const trimmed = result.transcript.trim().slice(0, MAX_COPILOT_QUESTION_LENGTH);
+      if (!trimmed) {
+        setVoiceError('No speech was detected. Please try again closer to your microphone.');
+        setSttPhase('idle');
+        return;
+      }
+      setTranscriptDraft(trimmed);
+      setDetectedVoiceLang(result.language_code ?? result.language ?? null);
+      setSttPhase('preview');
+    } catch (err) {
+      if (sttAbortRef.current !== controller) return;
+      setVoiceError(describeVoiceError(err, 'stt'));
+      setSttPhase('idle');
+    } finally {
+      if (sttAbortRef.current === controller) {
+        sttAbortRef.current = null;
+      }
+    }
+  };
+
+  const startRecording = async () => {
+    if (sttPhase === 'recording' || sttPhase === 'transcribing') return;
+    setVoiceError('');
+    setVoiceNeedsAuth(false);
+    if (authStatus !== 'signed-in' || !authService) {
+      setVoiceNeedsAuth(true);
+      setVoiceError('Sign in with your phone number to use voice input and listening.');
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setVoiceError(
+        'Voice recording is not supported in this browser. Try Chrome or Brave, or type your question.',
+      );
+      return;
+    }
+    stopTtsPlayback();
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setVoiceError(
+          'Microphone permission was denied. Allow microphone access in your browser address bar to use voice input.',
+        );
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setVoiceError('No microphone was found on this device.');
+      } else {
+        setVoiceError('Could not access the microphone. Check browser permissions and try again.');
+      }
+      return;
+    }
+    streamRef.current = stream;
+    chunksRef.current = [];
+    recordCancelledRef.current = false;
+    const preferredMime = pickRecordingMimeType();
+    let recorder;
+    try {
+      recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+    } catch {
+      releaseMicStream();
+      setVoiceError('This browser could not start audio recording. Please type your question.');
+      return;
+    }
+    recorderRef.current = recorder;
+    recordStartedRef.current = nowMs();
+    setRecordSeconds(0);
+    setSttPhase('recording');
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        chunksRef.current.push(ev.data);
+      }
+    };
+    recorder.onerror = () => {
+      stopRecordTimer();
+      releaseMicStream();
+      recorderRef.current = null;
+      chunksRef.current = [];
+      setVoiceError('Recording stopped unexpectedly. Please try again.');
+      setSttPhase('idle');
+    };
+    recorder.onstop = () => {
+      stopRecordTimer();
+      releaseMicStream();
+      const elapsedSec = Math.min(
+        MAX_VOICE_DURATION_SEC,
+        Math.max(0.2, (nowMs() - recordStartedRef.current) / 1000),
+      );
+      const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+      const chunks = chunksRef.current;
+      chunksRef.current = [];
+      if (recordCancelledRef.current) {
+        recordCancelledRef.current = false;
+        setSttPhase('idle');
+        return;
+      }
+      const blob = new Blob(chunks, { type: mimeType });
+      void uploadRecording(blob, elapsedSec);
+    };
+
+    try {
+      recorder.start();
+    } catch {
+      releaseMicStream();
+      recorderRef.current = null;
+      setVoiceError('Could not start recording. Please try again.');
+      setSttPhase('idle');
+      return;
+    }
+
+    recordTimerRef.current = setInterval(() => {
+      const elapsed = Math.floor((nowMs() - recordStartedRef.current) / 1000);
+      setRecordSeconds(Math.min(MAX_VOICE_DURATION_SEC, elapsed));
+      if (elapsed >= MAX_VOICE_DURATION_SEC) {
+        stopRecordingHardware(false);
+      }
+    }, 250);
+  };
+
+  const stopRecording = () => {
+    stopRecordingHardware(false);
+  };
+
+  const cancelRecording = () => {
+    sttAbortRef.current?.abort();
+    sttAbortRef.current = null;
+    stopRecordingHardware(true);
+    setRecordSeconds(0);
+    setSttPhase('idle');
+  };
+
+  const discardTranscript = () => {
+    setTranscriptDraft('');
+    setDetectedVoiceLang(null);
+    setVoiceError('');
+    setSttPhase('idle');
+  };
+
+  const moveTranscriptToInput = () => {
+    setDraft(transcriptDraft.trim().slice(0, MAX_COPILOT_QUESTION_LENGTH));
+    discardTranscript();
+  };
+
+  const sendTranscript = () => {
+    const cleaned = transcriptDraft.trim();
+    if (!cleaned || pending) return;
+    discardTranscript();
+    void submitQuestion(cleaned);
+  };
+
+  const playAnswerAudio = async (msg) => {
+    setTtsError(null);
+    if (ttsState && ttsState.msgId === msg.id) {
+      if (ttsState.status === 'playing' && audioRef.current) {
+        audioRef.current.pause();
+        setTtsState({ msgId: msg.id, status: 'paused' });
+        return;
+      }
+      if (ttsState.status === 'paused' && audioRef.current) {
+        try {
+          await audioRef.current.play();
+          setTtsState({ msgId: msg.id, status: 'playing' });
+        } catch {
+          setTtsError({ msgId: msg.id, message: 'Audio playback was blocked by the browser.' });
+          setTtsState(null);
+        }
+        return;
+      }
+      stopTtsPlayback();
+      return;
+    }
+
+    // Stop any previous audio so clips never overlap.
+    stopTtsPlayback();
+
+    const cachedUrl = audioCacheRef.current.get(msg.id);
+    const playUrl = async (url) => {
+      const audio = new Audio(url);
+      audioRef.current = audio;
+      audio.onended = () => {
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setTtsState(null);
+        }
+      };
+      audio.onerror = () => {
+        if (audioRef.current === audio) {
+          audioRef.current = null;
+          setTtsState(null);
+          setTtsError({ msgId: msg.id, message: 'Could not play the audio clip.' });
+        }
+      };
+      await audio.play();
+      if (audioRef.current === audio) {
+        setTtsState({ msgId: msg.id, status: 'playing' });
+      }
+    };
+
+    if (cachedUrl) {
+      try {
+        await playUrl(cachedUrl);
+      } catch {
+        setTtsError({ msgId: msg.id, message: 'Audio playback was blocked by the browser.' });
+        setTtsState(null);
+      }
+      return;
+    }
+
+    const token = await requireVoiceToken();
+    if (!token) {
+      setTtsError({
+        msgId: msg.id,
+        message: 'Sign in with your phone number to listen to answers.',
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    setTtsState({ msgId: msg.id, status: 'loading' });
+    try {
+      const targetLang = detectSpeechLanguage(msg.data.answer, language);
+      const { blob } = await synthesizeVoice(client, {
+        text: msg.data.answer,
+        language: targetLang,
+        token,
+        signal: controller.signal,
+      });
+      if (ttsAbortRef.current !== controller) return;
+      ttsAbortRef.current = null;
+      const url = URL.createObjectURL(blob);
+      audioCacheRef.current.set(msg.id, url);
+      await playUrl(url);
+    } catch (err) {
+      if (ttsAbortRef.current !== controller) return;
+      ttsAbortRef.current = null;
+      setTtsState(null);
+      setTtsError({ msgId: msg.id, message: describeVoiceError(err, 'tts') });
+    }
   };
 
   /**
@@ -436,28 +912,20 @@ function AssistantPageInner() {
             <button
               type="button"
               onClick={clearChat}
-              className="min-h-[36px] rounded-full bg-surface-container-high px-3 font-label-xs text-label-xs font-semibold text-on-surface"
+              className="min-h-[44px] rounded-full bg-surface-container-high px-3 font-label-xs text-label-xs font-semibold text-on-surface"
             >
               Clear chat
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled
-            aria-label="Voice input (not available)"
-            title="Voice input is not available yet"
-            className="flex h-10 w-10 cursor-not-allowed items-center justify-center rounded-full bg-surface-container-high text-outline"
-          >
-            <MaterialIcon name="mic_off" />
-          </button>
         </div>
       </header>
 
       <InfoBanner icon="verified_user">
-        No phone number, Firebase token, or UID is ever sent with questions. Your question and your
-        last few messages from this tab (never saved) are used to answer follow-ups; when AI mode is
-        on they are sent to Groq Cloud with phone numbers and emails masked. Responses cite only
-        verified historical reports and validated AI forecasts —{' '}
+        No phone number, Firebase token, or UID is ever sent with text questions. Your question and
+        your last few messages from this tab (never saved) are used for follow-ups; when AI mode is
+        on they are sent to Groq Cloud with phone numbers and emails masked. Signed-in voice input
+        and Listen audio use Sarvam AI in memory only — audio is never stored permanently and never
+        sent to Groq. Responses cite only verified historical reports and validated AI forecasts —{' '}
         <strong>never guaranteed profits or invented costs</strong>.
       </InfoBanner>
 
@@ -475,7 +943,7 @@ function AssistantPageInner() {
             type="button"
             aria-pressed={language === opt.value}
             onClick={() => setLanguage(/** @type {any} */ (opt.value))}
-            className={`min-h-[40px] rounded-full px-4 font-label-sm text-label-sm font-semibold ${
+            className={`min-h-[44px] rounded-full px-4 font-label-sm text-label-sm font-semibold ${
               language === opt.value
                 ? 'bg-primary text-on-primary'
                 : 'bg-surface-container-high text-on-surface hover:bg-primary/10'
@@ -571,7 +1039,7 @@ function AssistantPageInner() {
                   type="button"
                   aria-label={`Remove ${m.name}`}
                   onClick={() => removeSelectedMarket(m.id)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-on-surface-variant hover:bg-error-container/50"
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-on-surface-variant hover:bg-error-container/50"
                 >
                   ×
                 </button>
@@ -620,17 +1088,88 @@ function AssistantPageInner() {
               key={msg.id}
               className="flex max-w-full flex-col gap-2.5 rounded-2xl rounded-bl-sm bg-surface-container-lowest p-4 shadow-sm"
             >
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  title={providerStatus(msg.data).title}
-                  className={`rounded-full px-2 py-0.5 font-label-xs text-label-xs font-bold uppercase tracking-wide ${providerStatus(msg.data).tone}`}
-                >
-                  {providerStatus(msg.data).text}
-                </span>
-                <span className="rounded-full bg-tertiary-fixed/50 px-2 py-0.5 font-label-xs text-label-xs font-semibold text-on-tertiary-fixed-variant">
-                  {msg.data.intent}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    title={providerStatus(msg.data).title}
+                    className={`rounded-full px-2 py-0.5 font-label-xs text-label-xs font-bold uppercase tracking-wide ${providerStatus(msg.data).tone}`}
+                  >
+                    {providerStatus(msg.data).text}
+                  </span>
+                  <span className="rounded-full bg-tertiary-fixed/50 px-2 py-0.5 font-label-xs text-label-xs font-semibold text-on-tertiary-fixed-variant">
+                    {msg.data.intent}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void playAnswerAudio(msg)}
+                    aria-label={
+                      ttsState && ttsState.msgId === msg.id
+                        ? ttsState.status === 'playing'
+                          ? 'Pause audio'
+                          : ttsState.status === 'paused'
+                            ? 'Resume audio'
+                            : 'Cancel audio loading'
+                        : 'Listen to answer'
+                    }
+                    className={`inline-flex min-h-[44px] items-center gap-1 rounded-full px-3 font-label-xs text-label-xs font-semibold ${
+                      ttsState && ttsState.msgId === msg.id
+                        ? 'bg-primary text-on-primary'
+                        : 'bg-surface-container-high text-on-surface hover:bg-primary/10'
+                    }`}
+                  >
+                    <MaterialIcon
+                      name={
+                        ttsState && ttsState.msgId === msg.id
+                          ? ttsState.status === 'playing'
+                            ? 'pause'
+                            : ttsState.status === 'paused'
+                              ? 'play_arrow'
+                              : 'hourglass_top'
+                          : 'volume_up'
+                      }
+                      className="text-[16px]"
+                    />
+                    <span>
+                      {ttsState && ttsState.msgId === msg.id
+                        ? ttsState.status === 'playing'
+                          ? 'Pause'
+                          : ttsState.status === 'paused'
+                            ? 'Resume'
+                            : 'Loading…'
+                        : 'Listen'}
+                    </span>
+                  </button>
+                  {ttsState && ttsState.msgId === msg.id && ttsState.status !== 'loading' ? (
+                    <button
+                      type="button"
+                      onClick={stopTtsPlayback}
+                      aria-label="Stop audio"
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container-high px-2.5 font-label-xs text-label-xs font-semibold text-on-surface hover:bg-error-container/50"
+                    >
+                      <MaterialIcon name="stop" className="text-[16px]" />
+                      <span>Stop</span>
+                    </button>
+                  ) : null}
+                </div>
               </div>
+              {ttsError && ttsError.msgId === msg.id ? (
+                <p
+                  role="alert"
+                  className="rounded-lg bg-error-container/40 px-3 py-1.5 font-label-xs text-label-xs text-on-error-container"
+                >
+                  {ttsError.message}{' '}
+                  {authStatus !== 'signed-in' ? (
+                    <Link
+                      to="/profile"
+                      className="inline-flex min-h-[44px] items-center font-bold underline"
+                    >
+                      Sign in
+                    </Link>
+                  ) : null}
+                </p>
+              ) : null}
               {msg.data.provider_kind === 'fallback' &&
               msg.data.fallback_reason === 'rate_limited' ? (
                 <p
@@ -697,7 +1236,7 @@ function AssistantPageInner() {
                     <Link
                       key={`${msg.id}-${lnk.to}`}
                       to={lnk.to}
-                      className="inline-flex min-h-[36px] items-center rounded-lg bg-surface-container-high px-3 font-label-xs text-label-xs font-bold text-primary hover:bg-primary/10"
+                      className="inline-flex min-h-[44px] items-center rounded-lg bg-surface-container-high px-3 font-label-xs text-label-xs font-bold text-primary hover:bg-primary/10"
                     >
                       {lnk.label} →
                     </Link>
@@ -742,7 +1281,7 @@ function AssistantPageInner() {
               <button
                 type="button"
                 onClick={() => submitQuestion(lastFailed.text, lastFailed.id)}
-                className="min-h-[36px] shrink-0 rounded-lg bg-surface-container-lowest px-3 font-label-xs text-label-xs font-bold text-on-surface shadow-sm"
+                className="min-h-[44px] shrink-0 rounded-lg bg-surface-container-lowest px-3 font-label-xs text-label-xs font-bold text-on-surface shadow-sm"
               >
                 Retry
               </button>
@@ -762,12 +1301,154 @@ function AssistantPageInner() {
             key={prompt}
             type="button"
             onClick={() => setDraft(prompt)}
-            className="min-h-[38px] shrink-0 rounded-full bg-surface-container-high px-4 py-2 font-label-xs text-label-xs font-semibold text-on-surface hover:bg-primary/10"
+            className="min-h-[44px] shrink-0 rounded-full bg-surface-container-high px-4 py-2 font-label-xs text-label-xs font-semibold text-on-surface hover:bg-primary/10"
           >
             {prompt}
           </button>
         ))}
       </div>
+
+      {/* Voice recording status, transcribing, editable transcript preview, or error */}
+      {sttPhase === 'recording' ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-error/40 bg-error-container/30 px-4 py-3"
+        >
+          <div className="flex items-center gap-2 font-label-sm text-label-sm font-bold text-on-error-container">
+            <span className="h-3 w-3 animate-pulse rounded-full bg-error" aria-hidden="true" />
+            <span>
+              Recording… {formatTimer(recordSeconds)} / {formatTimer(MAX_VOICE_DURATION_SEC)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={cancelRecording}
+              className="min-h-[44px] rounded-full bg-surface-container-lowest px-3 font-label-xs text-label-xs font-semibold text-on-surface"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={stopRecording}
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-error px-4 font-label-xs text-label-xs font-bold text-on-error"
+            >
+              <MaterialIcon name="stop" className="text-[16px]" />
+              <span>Stop & transcribe</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {sttPhase === 'transcribing' ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-2xl bg-surface-container-lowest px-4 py-3 shadow-sm"
+        >
+          <span className="inline-flex items-center gap-2 font-label-sm text-label-sm font-semibold text-on-surface">
+            <MaterialIcon name="hourglass_top" className="text-[18px] text-primary" />
+            Transcribing your voice note with Sarvam Saaras v4…
+          </span>
+          <button
+            type="button"
+            onClick={cancelRecording}
+            className="min-h-[44px] rounded-full bg-surface-container-high px-3 font-label-xs text-label-xs font-semibold text-on-surface"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : null}
+
+      {sttPhase === 'preview' ? (
+        <section
+          aria-label="Voice transcript preview"
+          className="flex flex-col gap-2 rounded-2xl border border-primary/30 bg-surface-container-lowest p-space-sm shadow-sm"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-label-sm text-label-sm font-bold text-on-surface">
+              Review & edit your spoken question
+            </span>
+            {detectedVoiceLang ? (
+              <span className="rounded-full bg-primary/10 px-2.5 py-0.5 font-label-xs text-label-xs font-semibold text-primary">
+                Detected: {VOICE_LANGUAGE_LABELS[detectedVoiceLang] ?? detectedVoiceLang}
+              </span>
+            ) : null}
+          </div>
+          <label htmlFor="voice-transcript-input" className="sr-only">
+            Recognized voice transcript
+          </label>
+          <textarea
+            id="voice-transcript-input"
+            rows={2}
+            maxLength={MAX_COPILOT_QUESTION_LENGTH}
+            value={transcriptDraft}
+            onChange={(event) => setTranscriptDraft(event.target.value)}
+            className="w-full rounded-xl bg-surface-container-low p-3 font-body-md text-body-md text-on-surface outline-none ring-1 ring-outline-variant/40 focus:ring-primary"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-label-xs text-label-xs text-on-surface-variant">
+              Nothing is sent until you click Send. ({transcriptDraft.length}/
+              {MAX_COPILOT_QUESTION_LENGTH})
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={discardTranscript}
+                className="min-h-[44px] rounded-full bg-surface-container-high px-3 font-label-xs text-label-xs font-semibold text-on-surface"
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={moveTranscriptToInput}
+                className="min-h-[44px] rounded-full bg-surface-container-high px-3 font-label-xs text-label-xs font-semibold text-on-surface"
+              >
+                Move to box
+              </button>
+              <button
+                type="button"
+                disabled={pending || !transcriptDraft.trim()}
+                onClick={sendTranscript}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-primary px-4 font-label-xs text-label-xs font-bold text-on-primary disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <MaterialIcon name="send" className="text-[16px]" />
+                <span>Send</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {voiceError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-error-container/40 px-4 py-2.5 font-label-sm text-label-sm text-on-error-container"
+        >
+          <span>
+            {voiceError}{' '}
+            {voiceNeedsAuth ? (
+              <Link
+                to="/profile"
+                className="inline-flex min-h-[44px] items-center font-bold underline"
+              >
+                Go to Profile to sign in
+              </Link>
+            ) : null}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setVoiceError('');
+              setVoiceNeedsAuth(false);
+            }}
+            className="min-h-[44px] rounded-full bg-surface-container-lowest px-3 font-label-xs text-label-xs font-semibold text-on-surface"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
       {/* Input form */}
       <form
@@ -777,6 +1458,27 @@ function AssistantPageInner() {
         }}
         className="flex items-center gap-space-xs rounded-full bg-surface-container-lowest p-1.5 shadow-md"
       >
+        <button
+          type="button"
+          onClick={() => (sttPhase === 'recording' ? stopRecording() : void startRecording())}
+          disabled={sttPhase === 'transcribing'}
+          aria-label={sttPhase === 'recording' ? 'Stop recording' : 'Start voice input'}
+          aria-pressed={sttPhase === 'recording'}
+          title={
+            authStatus === 'signed-in'
+              ? sttPhase === 'recording'
+                ? 'Stop recording'
+                : 'Speak your question (max 30 s)'
+              : 'Sign in to use voice input'
+          }
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-50 ${
+            sttPhase === 'recording'
+              ? 'bg-error text-on-error'
+              : 'bg-surface-container-high text-on-surface hover:bg-primary/10'
+          }`}
+        >
+          <MaterialIcon name={sttPhase === 'recording' ? 'stop' : 'mic'} />
+        </button>
         <label htmlFor="copilot-input" className="sr-only">
           Ask the AI Copilot
         </label>

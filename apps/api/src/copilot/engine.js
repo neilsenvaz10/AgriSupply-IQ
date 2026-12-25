@@ -432,6 +432,101 @@ export function classifyIntent(question) {
 }
 
 /**
+ * Deterministic answer built from the verified results the server ALREADY fetched for the farmer's own
+ * selection (M17.10 / D3). Language-independent (it does not parse the question), so a Hindi or Marathi price
+ * question still gets its verified cards when the AI provider fails or asks what was already selected.
+ *
+ * @param {'en' | 'hi' | 'mr'} lang
+ * @param {Array<{ result: { facts: any[], data_sources: any[], suggested_links: any[], extra_disclosures: string[], intentHint: string | null } }>} preloaded
+ */
+export function buildSelectionResultsResponse(lang, preloaded) {
+  const answer =
+    lang === 'hi'
+      ? 'आपके चुने हुए फसल और मंडी(यों) के लिए ये सत्यापित परिणाम हैं।'
+      : lang === 'mr'
+        ? 'तुम्ही निवडलेल्या पिकासाठी आणि मंडी/मंड्यांसाठी हे सत्यापित निकाल आहेत.'
+        : 'Here are the verified results for the crop and mandi(s) you selected.';
+  /** @type {any[]} */
+  const facts = [];
+  /** @type {any[]} */
+  const sources = [];
+  /** @type {any[]} */
+  const links = [];
+  /** @type {string[]} */
+  const extra = [];
+  for (const { result } of preloaded) {
+    facts.push(...result.facts);
+    sources.push(...result.data_sources);
+    links.push(...result.suggested_links);
+    extra.push(...result.extra_disclosures);
+  }
+  const seen = new Set();
+  const uniq = (/** @type {any[]} */ arr, /** @type {(x: any) => string} */ key) =>
+    arr.filter((x) => {
+      const k = key(x);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  return buildResponseEnvelope({
+    intent: preloaded[0]?.result.intentHint ?? 'selection_results',
+    base_disclosures: disclosuresFor(lang),
+    answer,
+    facts: uniq(facts, (f) => `f|${f.kind}|${f.label}|${f.value}|${f.meta}`),
+    data_sources: uniq(sources, (x) => `s|${x.endpoint}|${x.latest_date}|${x.cutoff_date}`),
+    suggested_links: uniq(links, (l) => `l|${l.to}`),
+    extra_disclosures: [...new Set(extra)],
+  });
+}
+
+/**
+ * Honest fallback when a farming answer was withheld by the agronomic safety guard. It says what happened
+ * and sends the farmer to a qualified local source, instead of the misleading "I cannot answer general,
+ * weather or loan questions" message.
+ *
+ * @param {'en' | 'hi' | 'mr'} [lang]
+ */
+export function buildAgronomyReferralResponse(lang = 'en') {
+  const text =
+    {
+      en: {
+        answer:
+          'I could not give a safe, reliable detailed answer to this farming question. Storage handling, pest and disease treatment, and chemical or fertilizer amounts depend on your variety, soil, weather and storage conditions, so please check with your local KVK (Krishi Vigyan Kendra) or agricultural extension officer before acting.',
+        bullet:
+          'I can still help with verified mandi prices, comparisons and AI forecasts for the crop and mandis you select.',
+      },
+      hi: {
+        answer:
+          'मैं इस खेती-संबंधी सवाल का विस्तृत और भरोसेमंद उत्तर सुरक्षित रूप से नहीं दे सका। भंडारण, कीट-रोग उपचार और रसायन या खाद की मात्रा आपकी किस्म, मिट्टी, मौसम और भंडारण की स्थिति पर निर्भर करती है, इसलिए कुछ भी करने से पहले अपने नज़दीकी कृषि विज्ञान केंद्र (KVK) या कृषि विस्तार अधिकारी से सलाह लें।',
+        bullet:
+          'मैं आपकी चुनी हुई फसल और मंडियों के सत्यापित भाव, तुलना और AI पूर्वानुमान में अभी भी मदद कर सकता हूँ।',
+      },
+      mr: {
+        answer:
+          'या शेतीविषयक प्रश्नाचे सविस्तर आणि विश्वासार्ह उत्तर मी सुरक्षितपणे देऊ शकलो नाही. साठवण, कीड-रोग उपचार आणि रसायन किंवा खताची मात्रा तुमची जात, माती, हवामान आणि साठवणीच्या स्थितीवर अवलंबून असते, म्हणून कोणतीही कृती करण्यापूर्वी जवळच्या कृषी विज्ञान केंद्राचा (KVK) किंवा कृषी विस्तार अधिकाऱ्याचा सल्ला घ्या.',
+        bullet:
+          'तुम्ही निवडलेल्या पिकाचे आणि मंड्यांचे सत्यापित भाव, तुलना आणि AI अंदाज यात मी अजूनही मदत करू शकतो.',
+      },
+    }[lang] ?? undefined;
+  const t = text ?? {
+    answer:
+      'I could not give a safe, reliable detailed answer to this farming question. Please check with your local KVK (Krishi Vigyan Kendra) or agricultural extension officer before acting.',
+    bullet:
+      'I can still help with verified mandi prices, comparisons and AI forecasts for the crop and mandis you select.',
+  };
+  return buildResponseEnvelope({
+    intent: 'agronomy_referral',
+    base_disclosures: disclosuresFor(lang),
+    answer: t.answer,
+    bullets: [t.bullet],
+    suggested_links: [
+      { label: 'Compare Mandis', to: '/compare' },
+      { label: 'Price Forecasting', to: '/forecast' },
+    ],
+  });
+}
+
+/**
  * Base envelope shared by every deterministic Copilot response.
  *
  * @param {object} fields

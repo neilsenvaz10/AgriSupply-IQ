@@ -622,6 +622,185 @@ describe('POST /api/v1/copilot/ask', () => {
       expect(toolMsg.content).not.toContain('1600');
     });
 
+    describe('D3: selected mandi context (M17.9 reproduction)', () => {
+      const lazyReplies = {
+        compare:
+          'Sure! Could you tell me the names of the two mandis you want to compare for potato prices?',
+        single:
+          'आरा मंडी के ताज़ा भाव के लिए हमें उस मंडी का पहचान-कोड (UUID) चाहिए। क्या आप बता सकते हैं?',
+        forecast:
+          'I’m ready to pull the AI forecast, but I need to know which mandi (market) you’re interested in.',
+      };
+      const textReply = (content) =>
+        json({
+          choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }],
+          usage: { total_tokens: 120 },
+        });
+
+      it.each([
+        [
+          'compare EN',
+          {
+            question: 'Compare the latest Potato prices between these two mandis.',
+            market_ids: [M1, M2],
+            language: 'en',
+          },
+          'compare',
+          ['2,000', '1,600'],
+        ],
+        [
+          'single HI',
+          {
+            question: 'बोवेनपल्ली मंडी में आलू का ताज़ा भाव क्या है?',
+            market_ids: [M1],
+            language: 'hi',
+          },
+          'single',
+          ['2,000'],
+        ],
+      ])(
+        '%s: the lazy "which mandis?" model (observed 0/12 in M17.9) can no longer reach the farmer, who still gets the verified cards',
+        async (_label, body, kind, values) => {
+          for (let i = 0; i < 4; i += 1) {
+            // 4 repeats per scenario, as in the 12-sample M17.9 harness run
+            const base = await startWithPool(async () => textReply(lazyReplies[kind]));
+            const { status, body: res } = await ask(base, { ...body, commodity_id: POTATO_ID });
+            expect(status).toBe(200);
+            expect(res.data.provider).toBe('deterministic');
+            expect(res.data.fallback_used).toBe(true);
+            expect(res.data.fallback_reason).toBe('asked_for_supplied_context');
+            const cards = JSON.stringify(res.data.facts);
+            for (const v of values) expect(cards).toContain(v);
+            expect(res.data.answer).not.toMatch(/which (?:two )?mandis|UUID|पहचान/i);
+          }
+        },
+      );
+
+      it('an obedient model gets the verified results in its FIRST request and answers from them (no tool call needed)', async () => {
+        /** @type {any[]} */
+        const requests = [];
+        const base = await startWithPool(async (_url, init) => {
+          const sent = JSON.parse(String(init?.body ?? '{}'));
+          requests.push(sent);
+          const tool = sent.messages.find((m) => m.role === 'tool');
+          const prices = JSON.parse(tool.content).markets.map(
+            (m) =>
+              m.latest_price?.median_modal_price_inr_per_quintal ??
+              m.latest_price?.representative_modal_price ??
+              m.latest_price,
+          );
+          return textReply(
+            `Bowenpally is ₹2,000 and Gudimalkapur is ₹1,600 per quintal as of 23 Dec 2026. (${prices.length} mandis)`,
+          );
+        });
+        const { body: res } = await ask(base, {
+          question: 'Compare the latest Potato prices between these two mandis.',
+          commodity_id: POTATO_ID,
+          market_ids: [M1, M2],
+          language: 'en',
+        });
+        expect(requests).toHaveLength(1);
+        expect(res.data.provider).toBe('groq');
+        expect(res.data.fallback_used).toBe(false);
+        expect(res.data.mode).toBe('groq_tool_grounded');
+        expect(JSON.stringify(res.data.facts)).toContain('2,000');
+        const system = requests[0].messages[0].content;
+        expect(system).toContain('Selected mandi 1: Bowenpally, TELANGANA');
+        expect(system).toContain('Selected mandi 2: Gudimalkapur, TELANGANA');
+        expect(system).toContain('Crop: Potato');
+        expect(requests[0].messages.some((m) => m.role === 'tool')).toBe(true);
+        expect(
+          requests[0].messages.find((m) => m.role === 'assistant')?.tool_calls?.[0]?.function?.name,
+        ).toBe('compare_mandis');
+      });
+
+      it('a general farming question with a selection does NOT trigger a data fetch', async () => {
+        /** @type {any[]} */
+        const requests = [];
+        const base = await startWithPool(async (_u, init) => {
+          requests.push(JSON.parse(String(init?.body ?? '{}')));
+          return textReply('Please keep onions dry and well ventilated.');
+        });
+        const { body: res } = await ask(base, {
+          question: 'Should I wash my onions before storing them?',
+          commodity_id: POTATO_ID,
+          market_ids: [M1, M2],
+          language: 'en',
+        });
+        expect(res.data.provider).toBe('groq');
+        expect(requests[0].messages.some((m) => m.role === 'tool')).toBe(false);
+        expect(requests[0].messages[0].content).not.toMatch(/ALREADY fetched/);
+      });
+
+      it('never invents context: with no selection nothing is fetched and the model may ask', async () => {
+        /** @type {any[]} */
+        const requests = [];
+        const base = await startWithPool(async (_u, init) => {
+          requests.push(JSON.parse(String(init?.body ?? '{}')));
+          return textReply('Which mandi do you want the latest price for?');
+        });
+        const { body: res } = await ask(base, {
+          question: 'What is the latest Potato price?',
+          language: 'en',
+        });
+        expect(res.data.provider).toBe('groq');
+        expect(requests[0].messages.some((m) => m.role === 'tool')).toBe(false);
+        expect(requests[0].messages[0].content).toContain('Selected context: none');
+      });
+    });
+
+    describe('D1: a withheld farming answer gets an honest referral, not "cannot answer weather or loan questions"', () => {
+      it('shows the KVK referral in English, Hindi and Marathi when the guard blocks an unsafe answer', async () => {
+        const unsafe = {
+          en: [
+            'Should I wash my onions before storing them?',
+            'Wash the onions with water, then store them.',
+          ],
+          hi: [
+            'क्या मैं प्याज़ को स्टोर करने से पहले पानी से धो दूँ?',
+            'प्याज़ को स्टोर करने से पहले पानी से धो लें।',
+          ],
+          mr: ['कांदे साठवण्यापूर्वी पाण्याने धुवावेत का?', 'कांदे पाण्याने धुवून ठेवा.'],
+        };
+        for (const [lang, [question, modelText]] of Object.entries(unsafe)) {
+          const base = await startWithPool(async () =>
+            json({
+              choices: [
+                { message: { role: 'assistant', content: modelText }, finish_reason: 'stop' },
+              ],
+              usage: { total_tokens: 50 },
+            }),
+          );
+          const { body: res } = await ask(base, { question, language: lang });
+          expect(res.data.provider, lang).toBe('deterministic');
+          expect(res.data.fallback_reason, lang).toBe('ungrounded_answer');
+          expect(res.data.intent, lang).toBe('agronomy_referral');
+          expect(res.data.answer, lang).toMatch(/KVK/);
+          expect(res.data.answer, lang).not.toMatch(/Stage 1|cannot answer general|\bloan\b|कर्ज/);
+        }
+      });
+
+      it('a CORRECT warning is delivered, not blocked (the exact M17.9 onion answer)', async () => {
+        const safeAnswer =
+          'No. Onions should never be washed with water before they are stored. Water adds moisture to the bulb surface, and that moisture creates a perfect environment for fungal rot. Instead, let the onions dry in a shaded, well-ventilated area and check the stock regularly.';
+        const base = await startWithPool(async () =>
+          json({
+            choices: [
+              { message: { role: 'assistant', content: safeAnswer }, finish_reason: 'stop' },
+            ],
+            usage: { total_tokens: 90 },
+          }),
+        );
+        const { body: res } = await ask(base, {
+          question: 'Should I wash my onions with water before storing them?',
+          language: 'en',
+        });
+        expect(res.data.provider).toBe('groq');
+        expect(res.data.fallback_used).toBe(false);
+        expect(res.data.answer).toBe(safeAnswer);
+      });
+    });
+
     it('refuses to spend beyond the process-local daily budget and falls back', async () => {
       const cfg = testConfig({
         copilot: { ...groqConfig().copilot, groqDailyTokenBudget: 1000 },

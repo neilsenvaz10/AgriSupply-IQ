@@ -88,6 +88,11 @@ services:
       context: ./apps/api
     image: fasalytics-api:dev
     container_name: fasalytics-api
+    env_file:
+      # Loads local server-side keys (e.g. SARVAM_API_KEY) reliably on recreate without shell history.
+      # `environment:` below still overrides ML_SERVICE_URL and DATABASE_URL for Docker networking.
+      - path: ./apps/api/.env
+        required: false
     environment:
       NODE_ENV: development
       API_HOST: 0.0.0.0 # bind inside the container; published on host loopback only
@@ -116,6 +121,8 @@ services:
       GROQ_MAX_TOOL_ROUNDS: ${GROQ_MAX_TOOL_ROUNDS:-2}
       GROQ_REASONING_EFFORT: ${GROQ_REASONING_EFFORT:-low}
       GROQ_DAILY_TOKEN_BUDGET: ${GROQ_DAILY_TOKEN_BUDGET:-150000}
+      # SARVAM_API_KEY is loaded directly from ./apps/api/.env via env_file above so recreating
+      # fasalytics-api never blanks it out or requires exposing it in shell history.
     ports:
       - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
     depends_on:

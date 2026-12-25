@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SIGNED_IN, createFakeAuth } from '../test/fakeAuth';
 import { mockFetch } from '../test/historicalFixtures';
 import { renderApp } from '../test/renderApp';
@@ -117,7 +117,7 @@ describe('AssistantPage (Step 3 Stage 1 deterministic grounded copilot)', () => 
     expect(input).toHaveValue('How does rainfall affect onion prices?');
 
     // Voice control stays honestly disabled.
-    expect(screen.getByRole('button', { name: /voice input \(not available\)/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /start voice input/i })).toBeEnabled();
 
     // Send question.
     fireEvent.click(screen.getByRole('button', { name: 'Send question' }));
@@ -459,11 +459,179 @@ describe('AssistantPage (Phase 2B conversational Groq copilot)', () => {
     ).toBeVisible();
   });
 
-  it('no longer shows a Preview badge after graduation while keeping the voice control honestly disabled', async () => {
+  it('no longer shows a Preview badge after graduation and exposes voice controls', async () => {
     setup(() => reply());
     await screen.findByRole('heading', { name: 'AI Copilot' });
     expect(screen.queryByText('Preview')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /voice input \(not available\)/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /start voice input/i })).toBeEnabled();
+  });
+
+  it('guides signed-out users to sign in for voice input without calling voice APIs', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    setup(() => reply());
+    fireEvent.click(await screen.findByRole('button', { name: /start voice input/i }));
+    expect(
+      await screen.findByText(/Sign in with your phone number to use voice input/i),
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: /go to profile to sign in/i })).toHaveAttribute(
+      'href',
+      '/profile',
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('records audio, shows editable transcript preview without auto-sending, and sends edited text', async () => {
+    const trackStop = vi.fn();
+    /** @type {any} */
+    let activeRecorder;
+    class FakeMediaRecorder {
+      constructor() {
+        this.state = 'inactive';
+        this.mimeType = 'audio/webm';
+        this.ondataavailable = null;
+        this.onstop = null;
+        this.onerror = null;
+        activeRecorder = this;
+      }
+      static isTypeSupported() {
+        return true;
+      }
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(32)], { type: 'audio/webm' }) });
+        this.onstop?.();
+      }
+    }
+    const origMediaDevices = navigator.mediaDevices;
+    const origMediaRecorder = globalThis.MediaRecorder;
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: trackStop }] })),
+      },
+    });
+    globalThis.MediaRecorder = /** @type {any} */ (FakeMediaRecorder);
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          data: {
+            transcript: 'आलू का भाव क्या है',
+            language: 'hi',
+            language_code: 'hi-IN',
+            language_probability: 0.99,
+            model: 'saaras:v4',
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    try {
+      const auth = createFakeAuth({ user: SIGNED_IN });
+      const { bodies } = setup(() => reply({ answer: 'Observed Potato median.' }), {
+        auth: auth.service,
+      });
+      await screen.findByRole('button', { name: /start voice input/i });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      fireEvent.click(screen.getByRole('button', { name: /start voice input/i }));
+      expect(await screen.findByText(/Recording…/)).toBeVisible();
+      expect(activeRecorder.state).toBe('recording');
+
+      fireEvent.click(screen.getByRole('button', { name: /stop & transcribe/i }));
+      const editor = await screen.findByRole('textbox', { name: /recognized voice transcript/i });
+      expect(editor).toHaveValue('आलू का भाव क्या है');
+      expect(screen.getByText(/Detected: Hindi \(hi-IN\)/i)).toBeVisible();
+      expect(trackStop).toHaveBeenCalledTimes(1);
+      // Must NOT auto-submit!
+      expect(bodies).toHaveLength(0);
+
+      fireEvent.change(editor, { target: { value: 'आलू का भाव और पूर्वानुमान बताएं' } });
+      fireEvent.click(
+        within(screen.getByLabelText(/voice transcript preview/i)).getByRole('button', {
+          name: /^send$/i,
+        }),
+      );
+      await screen.findByText('Observed Potato median.');
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0].question).toBe('आलू का भाव और पूर्वानुमान बताएं');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: origMediaDevices,
+      });
+      globalThis.MediaRecorder = origMediaRecorder;
+    }
+  });
+
+  it('plays, pauses, resumes, stops and revokes TTS audio cleanly', async () => {
+    const pauseSpy = vi.fn();
+    const playSpy = vi.fn(async () => {});
+    const revokeSpy = vi.fn();
+    const createUrlSpy = vi.fn(() => 'blob:mock-audio-1');
+    const origAudio = globalThis.Audio;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+
+    class FakeAudio {
+      constructor(url) {
+        this.src = url;
+        this.currentTime = 0;
+        this.onended = null;
+        this.onerror = null;
+      }
+      play = playSpy;
+      pause = pauseSpy;
+    }
+    globalThis.Audio = /** @type {any} */ (FakeAudio);
+    URL.createObjectURL = createUrlSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(new Uint8Array(64), {
+        status: 200,
+        headers: { 'Content-Type': 'audio/wav', 'X-Voice-Language': 'en-IN' },
+      }),
+    );
+
+    try {
+      const auth = createFakeAuth({ user: SIGNED_IN });
+      setup(() => reply({ answer: 'Observed price is steady.' }), { auth: auth.service });
+      await screen.findByRole('textbox', { name: /ask the ai copilot/i });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 40));
+      });
+      await ask('Tell me about Potato prices');
+      await screen.findByText('Observed price is steady.');
+
+      fireEvent.click(screen.getByRole('button', { name: /listen to answer/i }));
+      await screen.findByRole('button', { name: /pause audio/i });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('button', { name: /pause audio/i }));
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: /resume audio/i })).toBeVisible();
+
+      fireEvent.click(screen.getByRole('button', { name: /resume audio/i }));
+      expect(playSpy).toHaveBeenCalledTimes(2);
+
+      fireEvent.click(screen.getByRole('button', { name: /stop audio/i }));
+      expect(screen.getByRole('button', { name: /listen to answer/i })).toBeVisible();
+
+      fireEvent.click(screen.getByRole('button', { name: /clear chat/i }));
+      expect(revokeSpy).toHaveBeenCalledWith('blob:mock-audio-1');
+    } finally {
+      globalThis.Audio = origAudio;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
   });
 
   it('discloses what is sent to the AI provider', async () => {
@@ -498,5 +666,34 @@ describe('AssistantPage (Phase 2B conversational Groq copilot)', () => {
       auth.emit(null);
     });
     await waitFor(() => expect(screen.queryByText('Answer 2.')).not.toBeInTheDocument());
+  });
+
+  it('keeps AssistantPage interactive controls at >=44px mobile touch targets (M17.11)', async () => {
+    setup(() =>
+      reply({
+        answer: 'Observed answer.',
+        suggested_links: [{ label: 'Open Compare Mandis', to: '/compare' }],
+      }),
+    );
+    const has44 = (el) => el.className.includes('min-h-[44px]') || el.className.includes('h-11');
+
+    const langGroup = await screen.findByRole('group', { name: /reply language/i });
+    for (const btn of within(langGroup).getAllByRole('button')) {
+      expect(has44(btn), btn.textContent ?? 'lang btn').toBe(true);
+    }
+    const chips = screen.getByRole('group', { name: /suggested questions/i });
+    for (const btn of within(chips).getAllByRole('button')) {
+      expect(has44(btn), btn.textContent ?? 'chip').toBe(true);
+    }
+
+    await ask('Check Potato prices');
+    await screen.findByText('Observed answer.');
+    expect(has44(screen.getByRole('button', { name: /clear chat/i }))).toBe(true);
+    expect(has44(screen.getByRole('button', { name: /listen to answer/i }))).toBe(true);
+    expect(has44(screen.getByRole('link', { name: /open compare mandis/i }))).toBe(true);
+
+    // Trigger signed-out voice error alert and check Dismiss button height class.
+    fireEvent.click(screen.getByRole('button', { name: /start voice input/i }));
+    expect(has44(await screen.findByRole('button', { name: /^dismiss$/i }))).toBe(true);
   });
 });
