@@ -73,7 +73,7 @@ export const NAV_ITEMS = [
     icon: 'pie_chart',
     path: '/allocate',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: null,
   },
   {
@@ -82,7 +82,7 @@ export const NAV_ITEMS = [
     icon: 'tune',
     path: '/simulate',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: null,
   },
   {
@@ -91,7 +91,7 @@ export const NAV_ITEMS = [
     icon: 'smart_toy',
     path: '/assistant',
     group: 'main',
-    preview: true,
+    preview: false,
     tab: null,
   },
   {

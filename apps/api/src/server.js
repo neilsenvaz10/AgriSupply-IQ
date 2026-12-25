@@ -39,7 +39,13 @@ async function main() {
       postgresConfigured: config.databaseUrl !== null,
       intelligenceServiceConfigured: config.mlServiceUrl !== null,
       signInConfigured: config.firebaseProjectId !== null,
+      // Provider name and key PRESENCE only; the key itself is never logged.
+      copilotProvider: config.copilot.provider,
+      groqKeyConfigured: config.copilot.groqApiKey !== null,
     });
+    if (config.copilot.provider === 'groq' && config.copilot.groqApiKey === null) {
+      logger.warn('COPILOT_PROVIDER=groq but GROQ_API_KEY is empty; using deterministic fallback');
+    }
   } catch (error) {
     const code = /** @type {NodeJS.ErrnoException} */ (error).code;
     logger.error(

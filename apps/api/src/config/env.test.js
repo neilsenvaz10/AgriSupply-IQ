@@ -234,4 +234,47 @@ describe('rate limits and proxy trust (Milestone 13.3)', () => {
     });
     expect(issues).toContain('RATE_LIMIT_ENABLED=false is not allowed when NODE_ENV=production.');
   });
+
+  it('defaults copilot to deterministic mode and validates Groq Cloud settings', () => {
+    const defaults = loadConfig({});
+    expect(defaults.copilot).toEqual({
+      provider: 'deterministic',
+      groqApiKey: null,
+      groqModel: 'openai/gpt-oss-120b',
+      groqTimeoutMs: 8000,
+      groqMaxCompletionTokens: 500,
+      groqMaxToolRounds: 2,
+      groqReasoningEffort: 'low',
+      groqDailyTokenBudget: 150000,
+    });
+    expect(
+      loadConfig({
+        COPILOT_PROVIDER: 'groq',
+        GROQ_MODEL: 'openai/gpt-oss-20b',
+        GROQ_REASONING_EFFORT: 'medium',
+        GROQ_TIMEOUT_MS: '6000',
+        GROQ_MAX_COMPLETION_TOKENS: '400',
+        GROQ_MAX_TOOL_ROUNDS: '3',
+        GROQ_DAILY_TOKEN_BUDGET: '50000',
+      }).copilot,
+    ).toMatchObject({
+      provider: 'groq',
+      groqModel: 'openai/gpt-oss-20b',
+      groqReasoningEffort: 'medium',
+      groqTimeoutMs: 6000,
+      groqMaxCompletionTokens: 400,
+      groqMaxToolRounds: 3,
+      groqDailyTokenBudget: 50000,
+    });
+    expect(issuesFor({ COPILOT_PROVIDER: 'grok' }).join(' ')).toMatch(/COPILOT_PROVIDER/);
+    expect(issuesFor({ GROQ_MODEL: 'bad model name!' }).join(' ')).toMatch(/GROQ_MODEL/);
+    expect(issuesFor({ GROQ_REASONING_EFFORT: 'extreme' }).join(' ')).toMatch(
+      /GROQ_REASONING_EFFORT/,
+    );
+    expect(issuesFor({ GROQ_TIMEOUT_MS: '100' }).join(' ')).toMatch(/GROQ_TIMEOUT_MS/);
+    expect(issuesFor({ GROQ_MAX_COMPLETION_TOKENS: '10' }).join(' ')).toMatch(
+      /GROQ_MAX_COMPLETION_TOKENS/,
+    );
+    expect(issuesFor({ GROQ_MAX_TOOL_ROUNDS: '5' }).join(' ')).toMatch(/GROQ_MAX_TOOL_ROUNDS/);
+  });
 });

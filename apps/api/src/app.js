@@ -15,8 +15,8 @@ import { silentLogger } from './utils/logger.js';
 
 /** Largest body `PUT /api/v1/me` accepts (a profile is well under 2 KB). */
 export const PROFILE_BODY_LIMIT = '8kb';
-/** Largest body `POST /api/v1/copilot/ask` accepts (question <= 300 chars plus optional UUIDs). */
-export const COPILOT_BODY_LIMIT = '4kb';
+/** Largest body `POST /api/v1/copilot/ask` accepts (question <= 300 chars plus bounded history & UUIDs). */
+export const COPILOT_BODY_LIMIT = '8kb';
 
 /**
  * @typedef {object} AppDependencies

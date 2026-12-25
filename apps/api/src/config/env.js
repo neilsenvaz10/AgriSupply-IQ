@@ -34,9 +34,25 @@
  *   are unaffected). It is a public identifier, not a secret; no service-account key is needed to verify tokens.
  * @property {string | null} internalHealthToken Shared token required to access `/ready` and
  *   `/health/dependencies` (required when `NODE_ENV=production`). Never log or echo this value.
+ * @property {CopilotConfig} copilot Server-side AI Copilot provider configuration (deterministic by default).
  * @property {number} requestTimeoutMs
  * @property {string} bodyLimit JSON / urlencoded body size limit.
  * @property {LogLevel} logLevel
+ */
+
+/**
+ * AI Copilot provider settings. `GROQ_API_KEY` is server-side only and never logged or returned.
+ * `dailyTokenBudget` is process-local (resets at UTC midnight or on process restart).
+ *
+ * @typedef {object} CopilotConfig
+ * @property {'deterministic' | 'groq'} provider
+ * @property {string | null} groqApiKey
+ * @property {string} groqModel
+ * @property {number} groqTimeoutMs
+ * @property {number} groqMaxCompletionTokens
+ * @property {number} groqMaxToolRounds
+ * @property {'low' | 'medium' | 'high'} groqReasoningEffort
+ * @property {number} groqDailyTokenBudget
  */
 
 /**
@@ -323,6 +339,43 @@ export function loadConfig(env = process.env) {
     );
   }
   const requestTimeoutMs = readInt(env, 'API_REQUEST_TIMEOUT_MS', 15000, 1000, 120000, issues);
+  // AI Copilot provider (deterministic by default; Groq Cloud is opt-in server-side only)
+  const rawCopilotProvider = read(env, 'COPILOT_PROVIDER') ?? 'deterministic';
+  /** @type {'deterministic' | 'groq'} */
+  let copilotProvider = 'deterministic';
+  if (rawCopilotProvider === 'deterministic' || rawCopilotProvider === 'groq') {
+    copilotProvider = rawCopilotProvider;
+  } else {
+    issues.push('COPILOT_PROVIDER must be one of: deterministic, groq.');
+  }
+  const rawGroqKey = read(env, 'GROQ_API_KEY');
+  const groqApiKey = rawGroqKey ?? null;
+  const rawGroqModel = read(env, 'GROQ_MODEL') ?? 'openai/gpt-oss-120b';
+  let groqModel = 'openai/gpt-oss-120b';
+  if (/^[A-Za-z0-9._\-/]{3,80}$/.test(rawGroqModel)) {
+    groqModel = rawGroqModel;
+  } else {
+    issues.push('GROQ_MODEL must be a valid model identifier (3-80 safe characters).');
+  }
+  const rawEffort = read(env, 'GROQ_REASONING_EFFORT') ?? 'low';
+  /** @type {'low' | 'medium' | 'high'} */
+  let groqReasoningEffort = 'low';
+  if (rawEffort === 'low' || rawEffort === 'medium' || rawEffort === 'high') {
+    groqReasoningEffort = rawEffort;
+  } else {
+    issues.push('GROQ_REASONING_EFFORT must be one of: low, medium, high.');
+  }
+  /** @type {CopilotConfig} */
+  const copilot = {
+    provider: copilotProvider,
+    groqApiKey,
+    groqModel,
+    groqTimeoutMs: readInt(env, 'GROQ_TIMEOUT_MS', 8000, 500, 30000, issues),
+    groqMaxCompletionTokens: readInt(env, 'GROQ_MAX_COMPLETION_TOKENS', 500, 64, 2048, issues),
+    groqMaxToolRounds: readInt(env, 'GROQ_MAX_TOOL_ROUNDS', 2, 1, 3, issues),
+    groqReasoningEffort,
+    groqDailyTokenBudget: readInt(env, 'GROQ_DAILY_TOKEN_BUDGET', 150000, 1000, 10000000, issues),
+  };
   // Logging
   const rawLevel = read(env, 'LOG_LEVEL') ?? (nodeEnv === 'test' ? 'silent' : 'info');
   /** @type {LogLevel} */
@@ -346,6 +399,7 @@ export function loadConfig(env = process.env) {
     trustProxy,
     firebaseProjectId,
     internalHealthToken,
+    copilot,
     requestTimeoutMs,
     bodyLimit: '100kb',
     logLevel,

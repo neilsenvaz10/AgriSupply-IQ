@@ -24,6 +24,7 @@ import { ApiError } from './errors';
  * @property {AbortSignal} [signal] Caller-supplied cancellation (for example on unmount).
  * @property {string} [token] A Firebase ID token, sent as `Authorization: Bearer`. Only personal endpoints
  *   (`/api/v1/me`) take one; public requests never carry credentials.
+ * @property {number} [timeoutMs] Optional per-request timeout override in milliseconds.
  */
 
 /**
@@ -67,18 +68,28 @@ export function createApiClient(options) {
    * @param {GetOptions<T> & { body?: unknown }} options
    * @returns {Promise<T>}
    */
-  async function send(method, path, { parse, signal, token, body: payload }) {
+  async function send(
+    method,
+    path,
+    { parse, signal, token, body: payload, timeoutMs: overrideTimeoutMs },
+  ) {
     if (baseUrl === null) {
       throw new ApiError('config', 'API base URL is not configured (VITE_API_BASE_URL).');
     }
     const url = joinUrl(baseUrl, path);
+    const effectiveTimeoutMs =
+      typeof overrideTimeoutMs === 'number' &&
+      Number.isFinite(overrideTimeoutMs) &&
+      overrideTimeoutMs > 0
+        ? overrideTimeoutMs
+        : timeoutMs;
     const doFetch = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, timeoutMs);
+    }, effectiveTimeoutMs);
     const onCallerAbort = () => controller.abort();
     if (signal) {
       if (signal.aborted) controller.abort();
@@ -99,10 +110,14 @@ export function createApiClient(options) {
         });
       } catch (cause) {
         if (timedOut) {
-          throw new ApiError('timeout', `No response from ${url} within ${timeoutMs} ms.`, {
-            url,
-            cause,
-          });
+          throw new ApiError(
+            'timeout',
+            `No response from ${url} within ${effectiveTimeoutMs} ms.`,
+            {
+              url,
+              cause,
+            },
+          );
         }
         if (controller.signal.aborted) {
           throw new ApiError('aborted', 'The request was cancelled.', { url, cause });

@@ -178,4 +178,46 @@ describe('createApiClient credentials and PUT (Milestone 13.1)', () => {
     expect(`${error.message} ${error.url}`).not.toContain('secret-token-value');
     expect(String(fetchImpl.mock.calls[0]?.[0])).not.toContain('secret-token-value');
   });
+
+  it('honours a per-request timeoutMs override without changing the client default', async () => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(new DOMException('The operation was aborted.', 'AbortError')),
+          );
+        }),
+    );
+    const client = createApiClient({
+      baseUrl: 'http://api.test',
+      timeoutMs: 1000,
+      fetchImpl: /** @type {typeof fetch} */ (fetchImpl),
+    });
+
+    let settled = false;
+    const req = client
+      .post('/api/v1/copilot/ask', {
+        body: { question: 'Potato?' },
+        parse: asString,
+        timeoutMs: 5000,
+      })
+      .catch((e) => {
+        settled = true;
+        return e;
+      });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(3600);
+    const err = await req;
+    expect(err).toMatchObject({ kind: 'timeout' });
+    expect(err.message).toContain('5000 ms');
+
+    // Invalid override falls back to client default (1000 ms).
+    const fallbackReq = client.get('/health', { parse: asString, timeoutMs: 0 }).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(1001);
+    const fallbackErr = await fallbackReq;
+    expect(fallbackErr).toMatchObject({ kind: 'timeout' });
+    expect(fallbackErr.message).toContain('1000 ms');
+  });
 });

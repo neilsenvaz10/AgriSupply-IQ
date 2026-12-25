@@ -533,57 +533,75 @@ export async function getMandiPricesSummary(c, p) {
   if (p.district_status === 'resolved') w.raw('m.district_id IS NOT NULL');
   else if (p.district_status === 'unresolved') w.raw('m.district_id IS NULL');
 
-  const unitRows = await rows(
+  // Single indexed scan (mandi_obs_commodity_day_idx) feeds units, agg, sources, and series
+  // instead of four separate full-table parallel scans (~36x fewer buffer reads on 365-day Potato).
+  const [bundle] = await rows(
     c,
-    `SELECT DISTINCT o.price_currency, o.price_unit, o.unit_basis
-       FROM mandi_observations o
-       JOIN markets m ON m.id = o.market_id
-       ${w.sql()}
-        AND num_nonnulls(o.min_price, o.max_price, o.modal_price) > 0`,
+    `WITH base AS MATERIALIZED (
+       SELECT o.market_id,
+              o.source_id,
+              o.observed_date,
+              o.modal_price,
+              o.min_price,
+              o.max_price,
+              o.price_currency,
+              o.price_unit,
+              o.unit_basis,
+              o.is_historical_snapshot
+         FROM mandi_observations o
+         JOIN markets m ON m.id = o.market_id
+         ${w.sql()}
+     )
+     SELECT json_build_object(
+       'units', COALESCE((
+         SELECT json_agg(u) FROM (
+           SELECT DISTINCT price_currency, price_unit, unit_basis
+             FROM base
+            WHERE num_nonnulls(min_price, max_price, modal_price) > 0
+         ) u
+       ), '[]'::json),
+       'agg', (
+         SELECT json_build_object(
+           'observation_count', count(*)::int,
+           'market_count', count(DISTINCT market_id)::int,
+           'avg_modal_price', round(avg(modal_price), 2),
+           'min_price', min(min_price),
+           'max_price', max(max_price),
+           'first_observed_date', min(observed_date)::text,
+           'last_observed_date', max(observed_date)::text,
+           'historical_last_date', max(observed_date) FILTER (WHERE is_historical_snapshot)::text,
+           'api_observation_count', count(*) FILTER (WHERE NOT is_historical_snapshot)::int,
+           'api_last_date', max(observed_date) FILTER (WHERE NOT is_historical_snapshot)::text
+         ) FROM base
+       ),
+       'sources', COALESCE((
+         SELECT json_agg(s ORDER BY s.code) FROM (
+           SELECT DISTINCT src.code, src.name
+             FROM base b
+             JOIN data_sources src ON src.id = b.source_id
+         ) s
+       ), '[]'::json),
+       'series', COALESCE((
+         SELECT json_agg(d ORDER BY d.observed_date ASC) FROM (
+           SELECT observed_date::text AS observed_date,
+                  round(avg(modal_price), 2) AS avg_modal_price,
+                  min(min_price) AS min_price,
+                  max(max_price) AS max_price,
+                  count(*)::int AS observation_count,
+                  count(DISTINCT market_id)::int AS market_count
+             FROM base
+            GROUP BY observed_date
+            ORDER BY observed_date ASC
+         ) d
+       ), '[]'::json)
+     ) AS payload`,
     w.values,
   );
-  const [agg] = await rows(
-    c,
-    `SELECT count(*)::int AS observation_count,
-            count(DISTINCT o.market_id)::int AS market_count,
-            round(avg(o.modal_price), 2) AS avg_modal_price,
-            min(o.min_price) AS min_price,
-            max(o.max_price) AS max_price,
-            min(o.observed_date)::text AS first_observed_date,
-            max(o.observed_date)::text AS last_observed_date,
-            max(o.observed_date) FILTER (WHERE o.is_historical_snapshot)::text AS historical_last_date,
-            count(*) FILTER (WHERE NOT o.is_historical_snapshot)::int AS api_observation_count,
-            max(o.observed_date) FILTER (WHERE NOT o.is_historical_snapshot)::text AS api_last_date
-       FROM mandi_observations o
-       JOIN markets m ON m.id = o.market_id
-       ${w.sql()}`,
-    w.values,
-  );
-  const sourceRows = await rows(
-    c,
-    `SELECT DISTINCT src.code, src.name
-       FROM mandi_observations o
-       JOIN markets m ON m.id = o.market_id
-       JOIN data_sources src ON src.id = o.source_id
-       ${w.sql()}
-      ORDER BY src.code`,
-    w.values,
-  );
-  const seriesRows = await rows(
-    c,
-    `SELECT o.observed_date::text AS observed_date,
-            round(avg(o.modal_price), 2) AS avg_modal_price,
-            min(o.min_price) AS min_price,
-            max(o.max_price) AS max_price,
-            count(*)::int AS observation_count,
-            count(DISTINCT o.market_id)::int AS market_count
-       FROM mandi_observations o
-       JOIN markets m ON m.id = o.market_id
-       ${w.sql()}
-      GROUP BY o.observed_date
-      ORDER BY o.observed_date ASC`,
-    w.values,
-  );
+  const parsed = bundle?.payload ?? {};
+  const unitRows = Array.isArray(parsed.units) ? parsed.units : [];
+  const agg = parsed.agg ?? null;
+  const sourceRows = Array.isArray(parsed.sources) ? parsed.sources : [];
+  const seriesRows = Array.isArray(parsed.series) ? parsed.series : [];
 
   const count = agg?.observation_count ?? 0;
   const mixedUnits = unitRows.length > 1;

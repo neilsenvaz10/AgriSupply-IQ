@@ -900,17 +900,8 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
   } = {}) {
     return fakePool({
       onQuery: (text) => {
-        if (text.includes('SELECT DISTINCT o.price_currency, o.price_unit, o.unit_basis')) {
-          return { rows: units };
-        }
-        if (text.includes('GROUP BY o.observed_date')) {
-          return { rows: series };
-        }
-        if (text.includes('count(*)::int AS observation_count')) {
-          return { rows: [agg] };
-        }
-        if (text.includes('SELECT DISTINCT src.code, src.name')) {
-          return { rows: sources };
+        if (text.includes('WITH base AS MATERIALIZED')) {
+          return { rows: [{ payload: { units, agg, sources, series } }] };
         }
         return undefined;
       },
@@ -997,7 +988,7 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
     // Preserves only observed days (2024-01-02 and 2024-01-05); missing days are omitted
     expect(res.body.data.series.map((p) => p.observed_date)).toEqual(['2024-01-02', '2024-01-05']);
 
-    const seriesQuery = statements.find((s) => s.text.includes('GROUP BY o.observed_date'));
+    const seriesQuery = statements.find((s) => s.text.includes('WITH base AS MATERIALIZED'));
     expect(seriesQuery?.values).toEqual([C, '2024-01-01', '2024-01-31', ID(1), ID(2), ID(4)]);
     expect(seriesQuery?.text).toContain('m.district_id = $5');
     expect(seriesQuery?.text).toContain('m.district_id IS NOT NULL');
@@ -1109,13 +1100,39 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
   it('computes representative_modal_price and >20% dispersion flag from unified SQL candidates', async () => {
     const { pool } = fakePool({
       onQuery: (text) => {
-        if (text.includes('SELECT DISTINCT o.price_currency, o.price_unit, o.unit_basis')) {
+        if (text.includes('WITH base AS MATERIALIZED')) {
           return {
             rows: [
               {
-                price_currency: 'INR',
-                price_unit: 'quintal',
-                unit_basis: 'assumed_from_documentation',
+                payload: {
+                  units: [
+                    {
+                      price_currency: 'INR',
+                      price_unit: 'quintal',
+                      unit_basis: 'assumed_from_documentation',
+                    },
+                  ],
+                  agg: {
+                    observation_count: 1,
+                    market_count: 1,
+                    avg_modal_price: '2240.00',
+                    min_price: '2180.0000',
+                    max_price: '2300.0000',
+                    first_observed_date: '2024-01-05',
+                    last_observed_date: '2024-01-05',
+                  },
+                  sources: [{ code: 'synthetic_mandi', name: 'Synthetic Mandi File' }],
+                  series: [
+                    {
+                      observed_date: '2024-01-05',
+                      avg_modal_price: '2240.00',
+                      min_price: '2180.0000',
+                      max_price: '2300.0000',
+                      observation_count: 1,
+                      market_count: 1,
+                    },
+                  ],
+                },
               },
             ],
           };
@@ -1136,38 +1153,6 @@ describe('GET /api/v1/mandi-prices district_status and /summary (synthetic fixtu
               },
             ],
           };
-        }
-        if (text.includes('GROUP BY o.observed_date')) {
-          return {
-            rows: [
-              {
-                observed_date: '2024-01-05',
-                avg_modal_price: '2240.00',
-                min_price: '2180.0000',
-                max_price: '2300.0000',
-                observation_count: 1,
-                market_count: 1,
-              },
-            ],
-          };
-        }
-        if (text.includes('count(*)::int AS observation_count')) {
-          return {
-            rows: [
-              {
-                observation_count: 1,
-                market_count: 1,
-                avg_modal_price: '2240.00',
-                min_price: '2180.0000',
-                max_price: '2300.0000',
-                first_observed_date: '2024-01-05',
-                last_observed_date: '2024-01-05',
-              },
-            ],
-          };
-        }
-        if (text.includes('SELECT DISTINCT src.code, src.name')) {
-          return { rows: [{ code: 'synthetic_mandi', name: 'Synthetic Mandi File' }] };
         }
         return undefined;
       },

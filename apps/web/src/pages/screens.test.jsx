@@ -276,11 +276,11 @@ describe('working frontend interactions', () => {
   it('AI Copilot: suggested questions fill the input without sending anything', async () => {
     renderApp('/assistant');
     const chip = await screen.findByRole('button', {
-      name: /should i sell now or wait/i,
+      name: /what is the difference between msp and mandi prices/i,
     });
     fireEvent.click(chip);
     expect(screen.getByRole('textbox', { name: /ask the ai copilot/i })).toHaveValue(
-      'Should I sell now or wait?',
+      'What is the difference between MSP and mandi prices?',
     );
   });
 

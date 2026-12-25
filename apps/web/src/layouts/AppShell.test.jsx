@@ -66,10 +66,15 @@ describe('Application shell', () => {
     ]);
 
     const rail = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(rail).getByRole('link', { name: /harvest allocation/i })).toHaveTextContent(
+    expect(within(rail).getByRole('link', { name: /harvest allocation/i })).not.toHaveTextContent(
       /Preview/,
     );
-    expect(within(rail).getByRole('link', { name: /ai copilot/i })).toHaveTextContent(/Preview/);
+    expect(within(rail).getByRole('link', { name: /what-if simulator/i })).not.toHaveTextContent(
+      /Preview/,
+    );
+    expect(within(rail).getByRole('link', { name: /ai copilot/i })).not.toHaveTextContent(
+      /Preview/,
+    );
   });
 
   it('opens the mobile menu as an accessible dialog with every page, and closes it on Escape', async () => {

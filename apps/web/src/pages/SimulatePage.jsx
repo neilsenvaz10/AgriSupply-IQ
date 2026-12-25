@@ -8,7 +8,6 @@ import {
   EmptyState,
   InfoBanner,
   PageHeader,
-  PreviewBadge,
   SkeletonCard,
   UnavailableAction,
 } from '../components/ui/primitives';
@@ -225,7 +224,6 @@ function SimulatePageInner() {
         icon="tune"
         title="What-If Decision Simulator"
         subtitle="Explore hypothetical gross and estimated net proceeds using verified historical prices, optional AI forecasts, and your own entered costs."
-        badge={<PreviewBadge>Preview — live data connected</PreviewBadge>}
       />
 
       <InfoBanner icon="info">

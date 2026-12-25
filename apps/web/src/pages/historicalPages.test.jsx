@@ -1139,28 +1139,22 @@ describe('responsive navigation regression on the integrated pages', () => {
 });
 
 describe('first-time user experience clarity (Milestone 10.5)', () => {
-  it('removes Preview pills from live historical pages while keeping Preview on unimplemented screens', async () => {
+  it('removes Preview pills from all graduated farmer pages', async () => {
     renderApp('/dashboard', { fetchImpl: mockFetch(healthyHandlers()) });
     await screen.findByText('Synthetic Mandi A', { selector: 'h3' });
     const rail = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(rail).getByRole('link', { name: 'Dashboard' }).textContent).not.toMatch(
-      /Preview/,
-    );
-    expect(within(rail).getByRole('link', { name: 'Explore Markets' }).textContent).not.toMatch(
-      /Preview/,
-    );
-    expect(within(rail).getByRole('link', { name: 'Commodities' }).textContent).not.toMatch(
-      /Preview/,
-    );
-    expect(within(rail).getByRole('link', { name: /Price Forecasting/i }).textContent).not.toMatch(
-      /Preview/,
-    );
-    expect(within(rail).getByRole('link', { name: /Compare Mandis/i }).textContent).not.toMatch(
-      /Preview/,
-    );
-    expect(within(rail).getByRole('link', { name: /What-If Simulator/i }).textContent).toMatch(
-      /Preview/,
-    );
+    for (const label of [
+      'Dashboard',
+      'Explore Markets',
+      'Commodities',
+      /Price Forecasting/i,
+      /Compare Mandis/i,
+      /Harvest Allocation/i,
+      /What-If Simulator/i,
+      /AI Copilot/i,
+    ]) {
+      expect(within(rail).getByRole('link', { name: label }).textContent).not.toMatch(/Preview/);
+    }
   });
 
   it('offers Reset filters and a direct jump link to side-by-side comparison on Dashboard', async () => {

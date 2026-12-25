@@ -106,6 +106,16 @@ services:
       # Reverse proxies in front of the API whose X-Forwarded-For identifies the client for rate limits (0 = none).
       API_TRUST_PROXY: ${API_TRUST_PROXY:-0}
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # AI Copilot provider. Deterministic (no external calls) unless COPILOT_PROVIDER=groq AND a
+      # server-side GROQ_API_KEY is exported in the shell. Never put the key in a committed file.
+      COPILOT_PROVIDER: ${COPILOT_PROVIDER:-deterministic}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GROQ_TIMEOUT_MS: ${GROQ_TIMEOUT_MS:-8000}
+      GROQ_MAX_COMPLETION_TOKENS: ${GROQ_MAX_COMPLETION_TOKENS:-1000}
+      GROQ_MAX_TOOL_ROUNDS: ${GROQ_MAX_TOOL_ROUNDS:-2}
+      GROQ_REASONING_EFFORT: ${GROQ_REASONING_EFFORT:-low}
+      GROQ_DAILY_TOKEN_BUDGET: ${GROQ_DAILY_TOKEN_BUDGET:-150000}
     ports:
       - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
     depends_on:

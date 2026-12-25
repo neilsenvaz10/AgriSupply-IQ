@@ -14,7 +14,6 @@ import {
   InfoBanner,
   LinkButton,
   PageHeader,
-  PreviewBadge,
   SkeletonCard,
   UnavailableAction,
 } from '../components/ui/primitives';
@@ -393,7 +392,6 @@ function AllocatePageInner() {
         icon="pie_chart"
         title="Optimal Harvest Distribution"
         subtitle="Split a harvest across 2 to 5 mandis using verified daily medians, optional AI forecasts, and your own entered costs."
-        badge={<PreviewBadge>Preview — live data connected</PreviewBadge>}
       />
 
       <InfoBanner icon="info">

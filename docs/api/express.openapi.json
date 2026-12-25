@@ -2245,8 +2245,8 @@
           "copilot"
         ],
         "operationId": "askCopilot",
-        "summary": "Ask the Stage 1 deterministic, data-grounded AI Copilot",
-        "description": "Read-only, public, deterministic market assistant grounded solely in FASALYTICS PostgreSQL records and validated historical-cutoff forecasts. Uses no external paid LLM (external_llm_used is always false). Never reads, logs, stores, or echoes Firebase tokens, phone numbers, or UIDs. Rejects unknown fields, empty/oversized questions (>300 chars), control characters, and HTML tags with 400. Refuses prompt-injection, secret-extraction, and SQL-injection patterns deterministically with intent=\"refused\". Rate limited per client IP via RATE_LIMIT_COPILOT_PER_MINUTE (default 30/min) on top of the global public API limiter. Body size capped at 4 KB.",
+        "summary": "Ask the AI Copilot (deterministic by default, optional Groq Cloud tool-grounded mode)",
+        "description": "Read-only, public market assistant grounded solely in FASALYTICS PostgreSQL records and validated historical-cutoff forecasts. Defaults to COPILOT_PROVIDER=deterministic (external_llm_used=false). When COPILOT_PROVIDER=groq is enabled server-side with GROQ_API_KEY, calls Groq Cloud exclusively from the backend with strict read-only allow-listed tool calling, max_completion_tokens, reasoning_format=\"parsed\", and a process-local UTC daily token budget (resets at UTC midnight or process restart). Never reads, logs, stores, or sends Firebase tokens, phone numbers, or UIDs to Groq, and redacts phone-like numbers, emails, and bearer/JWT tokens from user text and history. Rejects unknown fields, client-supplied system-role history messages, empty/oversized questions (>300 chars), control characters, and HTML tags with 400. Refuses prompt-injection patterns in the question or history before calling Groq. Falls back automatically to the deterministic engine on missing key, 429, 5xx, timeout, invalid response, budget exhaustion, or max tool rounds. Rate limited per client IP via RATE_LIMIT_COPILOT_PER_MINUTE (default 30/min) on top of the global public API limiter. Body size capped at 8 KB.",
         "parameters": [
           {
             "$ref": "#/components/parameters/RequestId"
@@ -2315,7 +2315,7 @@
             }
           },
           "413": {
-            "description": "Request body exceeds the 4 KB copilot limit.",
+            "description": "Request body exceeds the 8 KB copilot limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6672,6 +6672,31 @@
               "format": "uuid"
             },
             "description": "Up to 5 unique canonical market UUIDs (deduplicated server-side)."
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "auto",
+              "en",
+              "hi",
+              "mr",
+              null
+            ],
+            "description": "Preferred reply language (auto detects English, Hindi Devanagari, or Marathi Devanagari)."
+          },
+          "history": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "maxItems": 6,
+            "items": {
+              "$ref": "#/components/schemas/CopilotHistoryTurn"
+            },
+            "description": "Optional client-held prior conversation turns (max 6; system role is rejected)."
           }
         }
       },
@@ -6755,7 +6780,10 @@
         "type": "object",
         "required": [
           "mode",
+          "provider",
+          "model",
           "external_llm_used",
+          "fallback_used",
           "is_live",
           "not_guaranteed",
           "intent",
@@ -6769,11 +6797,14 @@
         "properties": {
           "mode": {
             "type": "string",
-            "const": "deterministic_grounded"
+            "enum": [
+              "deterministic_grounded",
+              "groq_tool_grounded",
+              "groq_conversational_general"
+            ]
           },
           "external_llm_used": {
-            "type": "boolean",
-            "const": false
+            "type": "boolean"
           },
           "is_live": {
             "type": "boolean",
@@ -6793,6 +6824,7 @@
               "forecast_explain",
               "freshness_summary",
               "market_choice_help",
+              "conversational_grounded",
               "unsupported"
             ]
           },
@@ -6828,6 +6860,32 @@
             "items": {
               "$ref": "#/components/schemas/CopilotSuggestedLink"
             }
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "groq"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Configured Groq model ID when provider is groq; null in deterministic mode."
+          },
+          "fallback_used": {
+            "type": "boolean"
+          },
+          "fallback_reason": {
+            "type": "string",
+            "description": "Safe reason code when fallback_used is true (missing_key, rate_limited, auth_error, provider_error, timeout, invalid_response, invalid_request, tool_call_invalid, truncated_response, ungrounded_answer, budget_exceeded, max_tool_rounds)."
+          },
+          "usage_total_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Total Groq tokens consumed across tool rounds (present only when provider is groq)."
           }
         }
       },
@@ -6839,6 +6897,29 @@
         "properties": {
           "data": {
             "$ref": "#/components/schemas/CopilotData"
+          }
+        }
+      },
+      "CopilotHistoryTurn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "content"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 600,
+            "description": "Plain text only; user turns max 300 chars, assistant turns max 600 chars."
           }
         }
       }
